@@ -873,6 +873,34 @@ three things wherever it is placed. That includes the system map.
   - The whole-disc path keeps its original expressions, so cached textures stay byte-identical.
   - Both layouts need a procedural recipe.
 
+**GPU planet renderer** (in progress on branch `planet-3d`; not yet wired into the sheet):
+[planet-bake.js](scripts/planet-bake.js) bakes a recipe into five cube-map layers (surface,
+relief, emission, clouds, cloud relief) across a pool of module workers
+([planet-bake-worker.js](scripts/planet-bake-worker.js)), and [planet-gl.js](scripts/planet-gl.js)
+lights and draws them in one fragment shader. Four things it rests on:
+
+- **The bake samples through the CPU renderer's own sampler** (`createPlanetSurfaceSampler`
+  in planet-generator.js, which `planetPixelRows` also calls), so no material was
+  rewritten and the two cannot drift. Splitting that sampler out left every CPU render
+  byte-identical; keep it that way.
+- **Relief is recovered by probing, not by a height map.** The materials shade
+  themselves by stepping toward the sun, which is linear in the sun's horizontal
+  direction. Each texel is sampled with the sun overhead (colour) and tilted east and
+  north at incidence `PROBE_COS` 0.7 (slopes); the shader recombines
+  `1 + a·slopeEast + b·slopeNorth`. 0.7 sits above every material's low-sun shadow
+  threshold, so those low-sun shadows (mountain, crater floor, cloud deck) are **not** in
+  the bake yet.
+- **The shader repeats `planetPixelRows`' lighting term for term**, and `planetViewParams`
+  repeats its view maths — a change to one must go to the other. That is why ring layers
+  composite exactly (front over back = all) and crops line up.
+- **Rings come from a LUT**, 16-bit depth and running integral split over byte pairs
+  (linear filtering stays linear in the encoded value), for the CPU's footprint prefilter.
+
+Stars and asteroids stay on the CPU (`renderPlanetPixelsGL` falls back). Checked in
+[tests/planet-gl-browser.html](tests/planet-gl-browser.html) (CPU vs GPU with an amplified
+difference and a draggable live view; every preset within ~1.5%) and
+[tests/planet-bake.mjs](tests/planet-bake.mjs).
+
 **Dust wake** ([ring-dust-wake-vfx.js](scripts/ring-dust-wake-vfx.js)):
 - **No socket.** Each client's own `updateToken` hook follows the token's animated
   `mesh.position` and emits puffs only while that point is inside a `planetRing` Region.

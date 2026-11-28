@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Planet GPU renderer — compare</title>
+<!-- Serve from the module root and open /tests/planet-gl-browser.html.
+     Renders each recipe with the CPU renderer (planetPixelRows) and with the
+     bake + WebGL renderer (planet-bake.js, planet-gl.js) side by side, with
+     an amplified difference, plus a live preview you can drag to turn. -->
+<style>
+  :root { color-scheme: dark; --bg: #0b0d12; --panel: #151922; --line: #2a3140; --text: #d8dde8; --dim: #8a93a6; --accent: #f0a040; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.4 system-ui, sans-serif; }
+  header { padding: 12px 16px; border-bottom: 1px solid var(--line); display: flex; gap: 12px; flex-wrap: wrap; align-items: end; }
+  h1 { font-size: 15px; margin: 0 16px 0 0; color: var(--accent); align-self: center; }
+  label { display: flex; flex-direction: column; gap: 3px; color: var(--dim); font-size: 11px; }
+  select, input, button { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 4px 6px; font: inherit; }
+  button { cursor: pointer; } button:hover { border-color: var(--accent); }
+  main { padding: 16px; display: grid; gap: 16px; }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-start; }
+  figure { margin: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px; }
+  figcaption { color: var(--dim); font-size: 11px; margin-top: 6px; }
+  canvas { display: block; background: repeating-conic-gradient(#111 0 25%, #161616 0 50%) 0 0 / 16px 16px; max-width: 100%; }
+  main > .row canvas { width: min(360px, 44vw); height: auto; }
+  #live { cursor: grab; } #live:active { cursor: grabbing; }
+  #log { white-space: pre-wrap; color: var(--dim); font: 11px/1.4 ui-monospace, monospace; }
+  .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Planet GPU renderer</h1>
+  <label>Preset <select id="preset"></select></label>
+  <label>Seed <input id="seed" size="10"></label>
+  <label>Size <select id="size"><option>256</option><option selected>512</option><option>1024</option><option>2048</option></select></label>
+  <label>Bake face <select id="face"><option value="auto" selected>auto</option><option>256</option><option>512</option><option>1024</option><option>2048</option></select></label>
+  <label>View <select id="view"><option>portrait</option><option>scene</option><option>ring</option></select></label>
+  <label>Ring layer <select id="layer"><option>all</option><option>back</option><option>front</option></select></label>
+  <label>Light ° <input id="light" type="number" value="0" step="15" style="width:60px"></label>
+  <button id="go">Compare</button>
+  <button id="all">Compare all presets (256)</button>
+</header>
+<main>
+  <div class="row">
+    <figure><canvas id="cpu"></canvas><figcaption id="cpuCap">CPU</figcaption></figure>
+    <figure><canvas id="gpu"></canvas><figcaption id="gpuCap">GPU</figcaption></figure>
+    <figure><canvas id="diff"></canvas><figcaption id="diffCap">|difference| × 4</figcaption></figure>
+    <figure><canvas id="live" width="512" height="512"></canvas><figcaption>Live GPU — drag to turn, wheel to move the sun</figcaption></figure>
+  </div>
+  <div id="log"></div>
+  <div class="gallery" id="gallery"></div>
+</main>
+<script type="module">
+import { renderPlanetPixelsAsync, normalizePlanetRecipe } from "../scripts/planet-generator.js";
+import { bakePlanet } from "../scripts/planet-bake.js";
+import { PlanetGlRenderer, faceSizeFor } from "../scripts/planet-gl.js";
+
+const PRESETS = {
+  "Terrestrial, cities": { style: "terrestrial", seed: "earth", cities: true, rivers: 60, clouds: 50, mountains: 60, atmosphereGlow: 40 },
+  "Ocean world": { style: "ocean", seed: "sea", clouds: 70, atmosphereGlow: 60 },
+  "Desert dunes": { style: "desert", seed: "dune", texture: "dunes", mountains: 50, craterDensity: 20 },
+  "Fractured ice": { style: "ice", seed: "frost", texture: "fractured" },
+  "Cratered moon": { style: "barren", seed: "moon", craterDensity: 70 },
+  "Rogue rock": { style: "barren", seed: "rogue", texture: "frozen" },
+  "Volcanic": { style: "volcanic", seed: "io", texture: "calderas" },
+  "Primordial crust": { style: "primordial", seed: "hot", texture: "crust" },
+  "Ringed gas giant": { style: "gas", seed: "jove", rings: true, axialTilt: 25 },
+  "Toxic greenhouse": { style: "greenhouse", seed: "venus", texture: "toxic" },
+};
+const $ = id => document.getElementById(id);
+for (const name of Object.keys(PRESETS)) $("preset").append(new Option(name, name));
+$("seed").value = PRESETS[$("preset").value].seed;
+$("preset").onchange = () => { $("seed").value = PRESETS[$("preset").value].seed; run(); };
+const log = text => { $("log").textContent += text + "\n"; };
+const recipe = () => ({ ...PRESETS[$("preset").value], seed: $("seed").value });
+const options = () => ({ view: $("view").value, ringLayer: $("layer").value, lightDirection: Number($("light").value) || 0 });
+
+const renderer = new PlanetGlRenderer();
+const liveRenderer = new PlanetGlRenderer($("live"));
+const bakes = new Map();
+async function bakeFor(r, faceSize) {
+  const key = `${faceSize}:${JSON.stringify(normalizePlanetRecipe(r))}`;
+  if (!bakes.has(key)) {
+    const t = performance.now();
+    const bake = await bakePlanet(r, { faceSize });
+    log(`bake ${faceSize}² ×6 in ${(performance.now() - t).toFixed(0)} ms`);
+    bakes.set(key, bake);
+  }
+  return bakes.get(key);
+}
+function paint(canvas, img) {
+  canvas.width = img.width; canvas.height = img.height;
+  canvas.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(img.pixels), img.width, img.height), 0, 0);
+}
+function difference(a, b) {
+  const out = new Uint8ClampedArray(a.pixels.length);
+  let sum = 0, count = 0;
+  for (let i = 0; i < a.pixels.length; i += 4) {
+    const alpha = Math.max(a.pixels[i + 3], b.pixels[i + 3]) / 255;
+    for (let k = 0; k < 3; k++) {
+      const d = Math.abs(a.pixels[i + k] * a.pixels[i + 3] - b.pixels[i + k] * b.pixels[i + 3]) / 255;
+      out[i + k] = d * 4; sum += d / 255; count++;
+    }
+    out[i + 3] = alpha ? 255 : 0;
+  }
+  return { img: { width: a.width, height: a.height, pixels: out }, mean: sum / count };
+}
+async function compare(r, size, opts, targets) {
+  const t0 = performance.now();
+  const cpu = await renderPlanetPixelsAsync(r, size, opts);
+  const t1 = performance.now();
+  const faceSize = $("face").value === "auto" ? faceSizeFor(size) : Number($("face").value);
+  const bake = await bakeFor(r, faceSize);
+  renderer.upload(bake);
+  const t2 = performance.now();
+  const gpu = renderer.render(r, size, opts);
+  const t3 = performance.now();
+  const diff = difference(cpu, gpu);
+  paint(targets.cpu, cpu); paint(targets.gpu, gpu); paint(targets.diff, diff.img);
+  return { cpuMs: t1 - t0, gpuMs: t3 - t2, mean: diff.mean, faceSize, bake };
+}
+let liveRecipe = null, liveYaw = 0, liveLight = 0;
+function drawLive() { if (liveRecipe) liveRenderer.draw(liveRecipe, 512, { ...options(), lightDirection: liveLight, yaw: liveYaw }); }
+async function run() {
+  $("log").textContent = "";
+  const r = recipe(), size = Number($("size").value), opts = options();
+  try {
+    const res = await compare(r, size, opts, { cpu: $("cpu"), gpu: $("gpu"), diff: $("diff") });
+    $("cpuCap").textContent = `CPU ${res.cpuMs.toFixed(0)} ms`;
+    $("gpuCap").textContent = `GPU ${res.gpuMs.toFixed(1)} ms (bake face ${res.faceSize})`;
+    $("diffCap").textContent = `|difference| × 4 — mean ${(res.mean * 100).toFixed(2)}%`;
+    liveRecipe = r; liveLight = opts.lightDirection; liveRenderer.upload(res.bake); drawLive();
+  } catch (error) { log(String(error.stack ?? error)); console.error(error); }
+}
+let drag = null;
+$("live").addEventListener("pointerdown", e => { drag = e.clientX; $("live").setPointerCapture(e.pointerId); });
+$("live").addEventListener("pointermove", e => { if (drag === null) return; liveYaw += (e.clientX - drag) * .01; drag = e.clientX; drawLive(); });
+$("live").addEventListener("pointerup", () => { drag = null; });
+$("live").addEventListener("wheel", e => { e.preventDefault(); liveLight += Math.sign(e.deltaY) * 10; drawLive(); }, { passive: false });
+$("go").onclick = run;
+$("all").onclick = async () => {
+  $("gallery").textContent = ""; $("log").textContent = "";
+  for (const [name, r] of Object.entries(PRESETS)) {
+    const fig = document.createElement("figure");
+    const cv = { cpu: document.createElement("canvas"), gpu: document.createElement("canvas"), diff: document.createElement("canvas") };
+    const row = document.createElement("div"); row.className = "row"; row.append(cv.cpu, cv.gpu, cv.diff);
+    const cap = document.createElement("figcaption");
+    fig.append(row, cap); $("gallery").append(fig);
+    for (const c of Object.values(cv)) c.style.width = "128px";
+    const res = await compare(r, 256, { view: r.rings ? "scene" : "portrait" }, cv);
+    cap.textContent = `${name} — CPU ${res.cpuMs.toFixed(0)} ms, GPU ${res.gpuMs.toFixed(1)} ms, mean diff ${(res.mean * 100).toFixed(2)}%`;
+    window.__results = { ...(window.__results ?? {}), [name]: res.mean };
+  }
+  window.__done = true;
+};
+run();
+</script>
+</body>
+</html>

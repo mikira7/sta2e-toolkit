@@ -414,14 +414,17 @@ const rgb = hex => [1, 3, 5].map(start => parseInt(hex.slice(start, start + 2), 
  * scene can show a limb or a ring band far larger than a whole-disc texture.
  * `view: "ring"` looks straight down the pole onto a face-on ring plane.
  */
-function* planetPixelRows(recipe, requestedSize, { view = "portrait", lightDirection = 0, ringLayer = "all", viewport = null } = {}) {
+/**
+ * Everything a globe pixel needs before it is lit: the surface colour (with
+ * any light-dependent relief the materials shade in themselves), water, ice,
+ * emission and the cloud sample, at a body-frame point. Shared by the CPU
+ * renderer below and by planet-bake.js, which probes it with several light
+ * directions to recover the relief as data the GPU can relight.
+ * `footprint` is the sample's angular size (material antialiasing);
+ * `riverFootprint` the river filter width.
+ */
+export function createPlanetSurfaceSampler(recipe) {
   const r = normalizePlanetRecipe(recipe);
-  const size = clamp(Math.round(Number(requestedSize) || 512), 32, 4096);
-  if (["star", "asteroid"].includes(r.style)) return yield* celestialPixelRows(r, size, createPlanetTerrain(r), { view, lightDirection });
-  const width = viewport ? clamp(Math.round(Number(viewport.width) || size), 32, 4096) : size;
-  const height = viewport ? clamp(Math.round(Number(viewport.height) || size), 32, 4096) : size;
-  const frontOnly = ringLayer === "front", backOnly = ringLayer === "back";
-  const pixels = new Uint8ClampedArray(width * height * 4);
   const terrain = createPlanetTerrain(r);
   const ice = createPlanetIce(r, terrain);
   const cities = createPlanetCities(r, terrain, ice);
@@ -432,6 +435,101 @@ function* planetPixelRows(recipe, requestedSize, { view = "portrait", lightDirec
   const hotSurface = ["volcanic", "primordial"].includes(r.style);
   const ocean = createPlanetOcean(r, terrain, colors);
   const shallowWater = mix(colors.ocean, colors.ice, .12);
+  const envelope = r.style === "greenhouse";
+  const gas = r.style === "gas" ? createGasGiantMaterial(r, terrain, colors) : null;
+  const greenhouse = envelope ? createGreenhouseClouds(r, terrain, colors) : null;
+  const groundMaterial = gas || envelope ? null : createSolidSurfaceMaterial(r, terrain, colors);
+  const barrenCraters = r.style === "barren" && r.craterDensity > 0 ? createBarrenCraters(r, terrain) : null;
+  // Density adds impacts to the same seeded layout, without moving existing
+  // craters or rerolling the underlying terrain. Legacy cratered textures use 50.
+  const craters = Array.from({ length: barrenCraters ? 0 : Math.round(r.craterDensity * 2) }, (_, i) => {
+    const angle = noise(i, 91, 37) * Math.PI * 2;
+    const y = noise(i, 83, 61) * 2 - 1;
+    const distance = Math.sqrt(1 - y * y);
+    const radius = .012 + noise(i, 53, 47) ** 3 * .16;
+    return { x: Math.cos(angle) * distance, y, z: Math.sin(angle) * distance, radius, radius2: (radius * 1.2) ** 2 };
+  });
+  // Only consider craters intersecting the sample's octant, including edges.
+  const craterBins = Array.from({ length: 8 }, (_, octant) => craters.filter(c =>
+    [c.x, c.y, c.z].every((v, axis) => (octant & (1 << axis) ? v : -v) >= -c.radius * 1.2)));
+  const sample = (sx, sy, sz, bodyLight, footprint, riverFootprint) => {
+    let color = [0, 0, 0];
+    const surface = gas || envelope ? null : terrain.surfaceAt(sx, sy, sz);
+    const n = surface?.elevation ?? .5;
+    const fine = gas || envelope ? .5 : .5 + (fbm(sx * 24 + 5, sy * 24 + 9, sz * 24 + 3, 3) - .5) * (1 - (surface?.landform?.flatten ?? 0) * .9);
+    const wet = r.style !== "gas" && n < sea;
+    let gasEmission = null, gasShade = 1, lava = 0, ground = null, impact = null;
+    if (r.style === "gas") {
+      const surface = gas.sampleSurface(sx, sy, sz, bodyLight, footprint);
+      color = surface.color;
+      gasEmission = surface.emission;
+      gasShade = surface.shade;
+    } else if (envelope) {
+      const deck = greenhouse.sampleSurface(sx, sy, sz, bodyLight, footprint);
+      color = deck.color;
+      gasShade = deck.shade;
+    } else if (!wet) {
+      ground = groundMaterial.sample(sx, sy, sz, n, fine, surface.landform, bodyLight, footprint);
+      color = ground.color.map(v => v * ground.shade);
+      lava = ground.lava;
+      if (barrenCraters) {
+        impact = barrenCraters.sample(sx, sy, sz, bodyLight, footprint);
+        const visible = 1 - (surface.landform?.giantBasin ?? 0) * .88;
+        const normal = sx * bodyLight.x + sy * bodyLight.y + sz * bodyLight.z;
+        impact = { ...impact, coverage: impact.coverage * visible, albedo: 1 + (impact.albedo - 1) * visible,
+          normalLight: normal + (impact.normalLight - normal) * visible, shadow: 1 + (impact.shadow - 1) * visible };
+        color = ground.color.map(v => v * (ground.shade + (1 - ground.shade) * impact.coverage * .55) * impact.albedo);
+      }
+    }
+    const octant = (sx >= 0 ? 1 : 0) | (sy >= 0 ? 2 : 0) | (sz >= 0 ? 4 : 0);
+    for (const crater of craterBins[octant]) {
+      const dx = sx - crater.x, dy = sy - crater.y, dz = sz - crater.z;
+      const distance2 = dx * dx + dy * dy + dz * dz;
+      if (distance2 >= crater.radius2) continue;
+      const distance = Math.sqrt(distance2) / crater.radius;
+      const rim = Math.exp(-(((distance - 1) * 10) ** 2));
+      const bowl = distance < 1 ? (1 - distance * distance) ** 2 : 0;
+      const slope = (distance < 1 ? distance * (1 - distance * distance) : 0) - 14 * (distance - 1) * rim;
+      const towardLight = (dx * bodyLight.x + dy * bodyLight.y + dz * bodyLight.z) / Math.max(.001, crater.radius * distance);
+      // Lit and shaded bowl walls replace the uniformly bright circular
+      // outline. Dusty ejecta tint the rim without making it luminous.
+      const visible = 1 - Math.max(surface?.landform?.giantBasin ?? 0, surface?.landform?.lavaBed ?? 0) * .88;
+      const craterShade = 1 + (clamp(1 - bowl * .10 - towardLight * slope * .55, .6, 1.3) - 1) * visible;
+      color = mix(color, colors.surfaceHigh, rim * .045 * visible).map(v => v * craterShade);
+    }
+    if (r.style !== "gas" && !wet) {
+      if (terrain.drainage) {
+        const river = terrain.riverSample(sx, sy, sz, riverFootprint);
+        const basinStrength = r.riverBasins / 100;
+        // Vegetated alluvium surrounds channels; closed sinks collect lakes.
+        const alluvium = mix(colors.surfaceLow, colors.surfaceHigh, .20);
+        color = mix(color, alluvium, river.floodplain * basinStrength * .55);
+        color = mix(color, shallowWater, Math.max(river.channel * .90, river.lake * basinStrength * .95));
+      }
+    }
+    if (wet) {
+      color = ocean.sample(n).color;
+    }
+    const iceCover = ice.sample(sx, sy, sz, n);
+    // Solid ice textures already have their own fractures/craters. Mixed
+    // biomes get a separate snow and sea-ice layer over their terrain.
+    if (iceCover && r.style !== "ice") color = mix(color, colors.ice.map(v => v * (.98 + (fine - .5) * .04) * (ground?.shade ?? 1)), iceCover);
+    const cloud = weather?.sample(sx, sy, sz, bodyLight, footprint);
+    return { color, n, wet, ground, impact, gasEmission, gasShade, lava, iceCover, cloud, cloudCover: cloud?.alpha ?? 0 };
+  };
+  return { r, terrain, ice, cities, weather, colors, habitable, hotSurface, envelope, gas, greenhouse, groundMaterial, barrenCraters, noise, fbm, sea, sample };
+}
+
+function* planetPixelRows(recipe, requestedSize, { view = "portrait", lightDirection = 0, ringLayer = "all", viewport = null } = {}) {
+  const r = normalizePlanetRecipe(recipe);
+  const size = clamp(Math.round(Number(requestedSize) || 512), 32, 4096);
+  if (["star", "asteroid"].includes(r.style)) return yield* celestialPixelRows(r, size, createPlanetTerrain(r), { view, lightDirection });
+  const width = viewport ? clamp(Math.round(Number(viewport.width) || size), 32, 4096) : size;
+  const height = viewport ? clamp(Math.round(Number(viewport.height) || size), 32, 4096) : size;
+  const frontOnly = ringLayer === "front", backOnly = ringLayer === "back";
+  const pixels = new Uint8ClampedArray(width * height * 4);
+  const sampler = createPlanetSurfaceSampler(r);
+  const { cities, colors, habitable, hotSurface, envelope, gas, noise } = sampler;
   const inclination = (view === "ring" ? 0 : view === "scene" ? r.axialTilt : 70) * Math.PI / 180;
   const sin = Math.sin(inclination), cos = Math.cos(inclination);
   const bodyScale = r.rings ? RING_BODY_SCALE : 1;
@@ -443,12 +541,7 @@ function* planetPixelRows(recipe, requestedSize, { view = "portrait", lightDirec
   const centerX = viewport ? Number(viewport.cx) || 0 : size / 2;
   const centerY = viewport ? Number(viewport.cy) || 0 : size / 2;
   const transmissionFootprint = viewport ? .96 / ringUnit : 2 / size;
-  const envelope = r.style === "greenhouse";
   const atmosphere = habitable || r.style === "gas" || envelope || r.clouds > 0 || r.atmosphereGlow > 0;
-  const gas = r.style === "gas" ? createGasGiantMaterial(r, terrain, colors) : null;
-  const greenhouse = envelope ? createGreenhouseClouds(r, terrain, colors) : null;
-  const groundMaterial = gas || envelope ? null : createSolidSurfaceMaterial(r, terrain, colors);
-  const barrenCraters = r.style === "barren" && r.craterDensity > 0 ? createBarrenCraters(r, terrain) : null;
   const baseLight = planetLightDirection(r);
   const lightAngle = (Number(lightDirection) || 0) * Math.PI / 180;
   const sourceLight = { x: -baseLight.y * Math.sin(lightAngle), y: baseLight.y * Math.cos(lightAngle), z: baseLight.z };
@@ -464,18 +557,6 @@ function* planetPixelRows(recipe, requestedSize, { view = "portrait", lightDirec
     return glowStrength * (r.nightBrightness / 100 + (1 - r.nightBrightness / 100) * sunlight);
   };
   const incidence = -sin * sourceLight.y + cos * sourceLight.z;
-  // Density adds impacts to the same seeded layout, without moving existing
-  // craters or rerolling the underlying terrain. Legacy cratered textures use 50.
-  const craters = Array.from({ length: barrenCraters ? 0 : Math.round(r.craterDensity * 2) }, (_, i) => {
-    const angle = noise(i, 91, 37) * Math.PI * 2;
-    const y = noise(i, 83, 61) * 2 - 1;
-    const distance = Math.sqrt(1 - y * y);
-    const radius = .012 + noise(i, 53, 47) ** 3 * .16;
-    return { x: Math.cos(angle) * distance, y, z: Math.sin(angle) * distance, radius, radius2: (radius * 1.2) ** 2 };
-  });
-  // Only consider craters intersecting the sample's octant, including edges.
-  const craterBins = Array.from({ length: 8 }, (_, octant) => craters.filter(c =>
-    [c.x, c.y, c.z].every((v, axis) => (octant & (1 << axis) ? v : -v) >= -c.radius * 1.2)));
   for (let py = 0; py < height; py++) {
     for (let px = 0; px < width; px++) {
       const x = (px + .5 - centerX) / radius, y = (py + .5 - centerY) / radius;
@@ -488,68 +569,10 @@ function* planetPixelRows(recipe, requestedSize, { view = "portrait", lightDirec
         const z = Math.sqrt(1 - d2);
         // Rotate the sampling coordinates, leaving screen-space light fixed.
         const sx = x, sy = -y * sin + z * cos, sz = y * cos + z * sin;
-        const surface = gas || envelope ? null : terrain.surfaceAt(sx, sy, sz);
-        const n = surface?.elevation ?? .5;
-        const fine = gas || envelope ? .5 : .5 + (fbm(sx * 24 + 5, sy * 24 + 9, sz * 24 + 3, 3) - .5) * (1 - (surface?.landform?.flatten ?? 0) * .9);
-        const wet = r.style !== "gas" && n < sea;
-        let gasEmission = null, gasShade = 1, lava = 0, ground = null, impact = null;
-        if (r.style === "gas") {
-          const surface = gas.sampleSurface(sx, sy, sz, bodyLight, 1 / (radius * Math.max(.15, z)));
-          color = surface.color;
-          gasEmission = surface.emission;
-          gasShade = surface.shade;
-        } else if (envelope) {
-          const deck = greenhouse.sampleSurface(sx, sy, sz, bodyLight, 1 / (radius * Math.max(.15, z)));
-          color = deck.color;
-          gasShade = deck.shade;
-        } else if (!wet) {
-          ground = groundMaterial.sample(sx, sy, sz, n, fine, surface.landform, bodyLight, 1 / (radius * Math.max(.15, z)));
-          color = ground.color.map(v => v * ground.shade);
-          lava = ground.lava;
-          if (barrenCraters) {
-            impact = barrenCraters.sample(sx, sy, sz, bodyLight, 1 / (radius * Math.max(.15, z)));
-            const visible = 1 - (surface.landform?.giantBasin ?? 0) * .88;
-            const normal = sx * bodyLight.x + sy * bodyLight.y + sz * bodyLight.z;
-            impact = { ...impact, coverage: impact.coverage * visible, albedo: 1 + (impact.albedo - 1) * visible,
-              normalLight: normal + (impact.normalLight - normal) * visible, shadow: 1 + (impact.shadow - 1) * visible };
-            color = ground.color.map(v => v * (ground.shade + (1 - ground.shade) * impact.coverage * .55) * impact.albedo);
-          }
-        }
-        const octant = (sx >= 0 ? 1 : 0) | (sy >= 0 ? 2 : 0) | (sz >= 0 ? 4 : 0);
-        for (const crater of craterBins[octant]) {
-          const dx = sx - crater.x, dy = sy - crater.y, dz = sz - crater.z;
-          const distance2 = dx * dx + dy * dy + dz * dz;
-          if (distance2 >= crater.radius2) continue;
-          const distance = Math.sqrt(distance2) / crater.radius;
-          const rim = Math.exp(-(((distance - 1) * 10) ** 2));
-          const bowl = distance < 1 ? (1 - distance * distance) ** 2 : 0;
-          const slope = (distance < 1 ? distance * (1 - distance * distance) : 0) - 14 * (distance - 1) * rim;
-          const towardLight = (dx * bodyLight.x + dy * bodyLight.y + dz * bodyLight.z) / Math.max(.001, crater.radius * distance);
-          // Lit and shaded bowl walls replace the uniformly bright circular
-          // outline. Dusty ejecta tint the rim without making it luminous.
-          const visible = 1 - Math.max(surface?.landform?.giantBasin ?? 0, surface?.landform?.lavaBed ?? 0) * .88;
-          const craterShade = 1 + (clamp(1 - bowl * .10 - towardLight * slope * .55, .6, 1.3) - 1) * visible;
-          color = mix(color, colors.surfaceHigh, rim * .045 * visible).map(v => v * craterShade);
-        }
-        if (r.style !== "gas" && !wet) {
-          if (terrain.drainage) {
-            const river = terrain.riverSample(sx, sy, sz, transmissionFootprint);
-            const basinStrength = r.riverBasins / 100;
-            // Vegetated alluvium surrounds channels; closed sinks collect lakes.
-            const alluvium = mix(colors.surfaceLow, colors.surfaceHigh, .20);
-            color = mix(color, alluvium, river.floodplain * basinStrength * .55);
-            color = mix(color, shallowWater, Math.max(river.channel * .90, river.lake * basinStrength * .95));
-          }
-        }
-        if (wet) {
-          color = ocean.sample(n).color;
-        }
-        const iceCover = ice.sample(sx, sy, sz, n);
-        // Solid ice textures already have their own fractures/craters. Mixed
-        // biomes get a separate snow and sea-ice layer over their terrain.
-        if (iceCover && r.style !== "ice") color = mix(color, colors.ice.map(v => v * (.98 + (fine - .5) * .04) * (ground?.shade ?? 1)), iceCover);
-        const cloud = weather?.sample(sx, sy, sz, bodyLight, 1 / (radius * Math.max(.15, z)));
-        const cloudCover = cloud?.alpha ?? 0;
+        const footprint = 1 / (radius * Math.max(.15, z));
+        const sampled = sampler.sample(sx, sy, sz, bodyLight, footprint, transmissionFootprint);
+        color = sampled.color;
+        const { n, wet, ground, impact, gasEmission, gasShade, lava, iceCover, cloud, cloudCover } = sampled;
         // Light faces the top of the texture, independently of the planet's pole.
         const lightDot = sourceLight.x * x + sourceLight.y * y + sourceLight.z * z;
         const light = planetIllumination(r, lightDot, z);
