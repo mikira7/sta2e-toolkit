@@ -73,7 +73,9 @@
     "styles/romulan-sheet.css",
     "styles/sta-palette-fix.css",
     "styles/appearance.css",
-    "styles/token-maker.css"
+    "styles/vn-stage.css",
+    "styles/token-maker.css",
+    "styles/planet-studio.css"
   ],
   "languages": [
     {

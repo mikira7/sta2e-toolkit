@@ -12,6 +12,8 @@ import { createPlanetCrust, PLANET_CRUST_TYPES } from "./planet-crust.js";
 import { createPlanetOcean } from "./planet-oceans.js";
 import { buildRiverBasins, lakeCoverage } from "./planet-river-basins.js";
 import { createPlanetRenderProgress } from "./planet-render-progress.js";
+import { normalizePaint, createPaintSampler, PAINT_HEIGHT_SCALE } from "./planet-paint.js";
+import { normalizeHostStar, plantColor } from "./planet-plant-life.js";
 export { PLANET_CLASS_DEFAULTS, proceduralBodyDefaults } from "./procedural-body-types.js";
 export const PLANET_STYLES = {
   terrestrial: "Terrestrial", ocean: "Ocean", desert: "Desert",
@@ -171,6 +173,9 @@ export function normalizePlanetRecipe(raw = {}, body = {}) {
   }
   const noSurface = ["gas", "star", "asteroid", "greenhouse"].includes(selectedStyle);
   const hotSurface = ["volcanic", "primordial"].includes(selectedStyle);
+  // Plant life under the host star (planet-plant-life.js): opt-in, living worlds only.
+  const plantLife = raw.plantLife === "star" && ["terrestrial", "ocean"].includes(selectedStyle) ? "star" : "palette";
+  const hostStar = plantLife === "star" ? normalizeHostStar(raw.hostStar) || "G" : "";
   const defaultWater = selectedStyle === "ocean" ? 92 : selectedStyle === "terrestrial" ? 62 : selectedStyle === "primordial" ? (raw.texture === "developing" ? 45 : raw.texture === "crust" ? 5 : 0) : cls === "K" ? 3 : 0;
   return {
     version: VERSION,
@@ -191,7 +196,8 @@ export function normalizePlanetRecipe(raw = {}, body = {}) {
     stellarGlow: number(raw.stellarGlow, texture === "T-Tauri" ? 65 : ["L", "T", "Y"].includes(texture) ? 8 : 35),
     lensFlare: number(raw.lensFlare, 12),
     colors: Object.fromEntries(Object.keys(PLANET_COLOR_LABELS).map(key => [key,
-      customColors && /^#[0-9a-f]{6}$/i.test(raw.colors?.[key]) ? raw.colors[key].toLowerCase() : colors[key]])),
+      customColors && /^#[0-9a-f]{6}$/i.test(raw.colors?.[key]) ? raw.colors[key].toLowerCase()
+        : key === "surfaceLow" && plantLife === "star" ? plantColor(hostStar, colors[key]) : colors[key]])),
     // Older dry-world recipes stored an unused 62% water value. Do not turn
     // those planets into oceans when migrating to the renderer that uses it.
     water: noSurface ? 0 : number(Number(raw.version) < 3 && !["terrestrial", "ocean"].includes(selectedStyle) ? undefined : raw.water, defaultWater),
@@ -239,8 +245,15 @@ export function normalizePlanetRecipe(raw = {}, body = {}) {
       : raw.ringStyle === "dusty" ? "#84745e" : raw.ringStyle === "narrow" ? "#a8aaa5" : "#cbbfa6",
     axialTilt: raw.axialTilt === undefined || !Number.isFinite(Number(raw.axialTilt)) ? 23.5 : clamp(Number(raw.axialTilt), 0, 180),
     resolution: PLANET_RESOLUTIONS.includes(Number(raw.resolution)) ? Number(raw.resolution) : 2048,
+    // Hand-painted layers (planet-paint.js). Present only when something is
+    // painted, so an unpainted recipe's JSON and file names never change.
+    ...(paintFor(raw, selectedStyle) ? { paint: paintFor(raw, selectedStyle) } : {}),
+    // Present only when chosen, like paint, so palette recipes keep their JSON.
+    ...(plantLife === "star" ? { plantLife, hostStar } : {}),
   };
 }
+
+const paintFor = (raw, style) => ["star", "asteroid"].includes(style) ? null : normalizePaint(raw.paint);
 
 function noiseFactory(seed) {
   const hash = (x, y, z) => {
@@ -273,7 +286,8 @@ const terrainCache = new Map();
 /** View-independent elevations and downhill drainage shared by both textures. */
 export function createPlanetTerrain(recipe) {
   const r = normalizePlanetRecipe(recipe);
-  const key = JSON.stringify([r.seed, r.style, r.texture, r.water, r.rivers, r.canyons, r.impactBasins, r.shieldVolcanoes, r.lavaBeds, r.lavaBasins, r.superVolcanoes, r.giantImpactBasin, r.crustPlates]);
+  const paint = createPaintSampler(r.paint);
+  const key = JSON.stringify([r.seed, r.style, r.texture, r.water, r.rivers, r.canyons, r.impactBasins, r.shieldVolcanoes, r.lavaBeds, r.lavaBasins, r.superVolcanoes, r.giantImpactBasin, r.crustPlates, paint?.key ?? ""]);
   if (terrainCache.has(key)) return terrainCache.get(key);
   const noise = noiseFactory(planetSeedHash(r.seed));
   const fbm = (x, y, z, octaves = 6) => {
@@ -322,7 +336,12 @@ export function createPlanetTerrain(recipe) {
     const base = baseElevation(x, y, z);
     return { elevation: landform ? base + (.5 - base) * landform.flatten + landform.delta : base, landform };
   };
-  const elevation = geology ? (x, y, z) => surfaceAt(x, y, z).elevation : baseElevation;
+  const unpaintedElevation = geology ? (x, y, z) => surfaceAt(x, y, z).elevation : baseElevation;
+  // Painted height rides on top of everything else. Sea level and the ice line
+  // are calibrated on the unpainted world, so raising land lifts it out of the
+  // sea instead of the sea rising to keep its share.
+  const paintHeight = paint?.height;
+  const elevation = paintHeight ? (x, y, z) => unpaintedElevation(x, y, z) + paintHeight(x, y, z) * PAINT_HEIGHT_SCALE : unpaintedElevation;
   // Calibrate the sea level over the whole sphere. Even 3% water then has
   // actual basins, rather than a fixed threshold which may yield no water.
   let seaLevel = r.water === 100 ? 2 : -1;
@@ -331,7 +350,7 @@ export function createPlanetTerrain(recipe) {
     const samples = Array.from({ length: 2048 }, (_, i) => {
       const y = 1 - (i + .5) / 1024;
       const radius = Math.sqrt(1 - y * y), angle = i * Math.PI * (3 - Math.sqrt(5));
-      return elevation(Math.cos(angle) * radius, y, Math.sin(angle) * radius);
+      return unpaintedElevation(Math.cos(angle) * radius, y, Math.sin(angle) * radius);
     }).sort((a, b) => a - b);
     if (r.water < 100) seaLevel = samples[Math.floor(r.water / 100 * (samples.length - 1))];
     oceanWaterline = r.water === 100 ? samples.at(-1) + .015 : seaLevel;
@@ -340,7 +359,11 @@ export function createPlanetTerrain(recipe) {
   }
   const drainage = r.rivers > 0 && r.water > 0 && r.water < 100
     ? buildDrainage(elevation, seaLevel, r.rivers) : null;
-  const terrain = { noise, fbm, elevation, surfaceAt, mountainAt, geology, crust, seaLevel, oceanWaterline, oceanDepthRange, drainage,
+  const paintedSurfaceAt = paintHeight ? (x, y, z) => {
+    const surface = surfaceAt(x, y, z);
+    return { ...surface, elevation: surface.elevation + paintHeight(x, y, z) * PAINT_HEIGHT_SCALE };
+  } : surfaceAt;
+  const terrain = { noise, fbm, elevation, unpaintedElevation, paint, surfaceAt: paintedSurfaceAt, mountainAt, geology, crust, seaLevel, oceanWaterline, oceanDepthRange, drainage,
     mountainPeakAt: (x, y, z) => mountainAt(x, y, z, true),
     riverAt: (x, y, z) => drainage ? riverCoverage(drainage, x, y, z).channel : 0,
     riverSample: (x, y, z, footprint = 0) => drainage ? riverCoverage(drainage, x, y, z, footprint) : { channel: 0, floodplain: 0, lake: 0 } };
@@ -426,10 +449,27 @@ const rgb = hex => [1, 3, 5].map(start => parseInt(hex.slice(start, start + 2), 
 export function createPlanetSurfaceSampler(recipe) {
   const r = normalizePlanetRecipe(recipe);
   const terrain = createPlanetTerrain(r);
-  const ice = createPlanetIce(r, terrain);
-  const cities = createPlanetCities(r, terrain, ice);
+  const { noise, fbm, seaLevel: sea, paint } = terrain;
+  // Painted ice and city lights (planet-paint.js) wrap their generators, so
+  // everything built on them (city placement, hurricanes) sees the paint.
+  const baseIce = createPlanetIce(r, terrain);
+  const ice = paint?.ice ? { sample: (x, y, z, elevation) => clamp(baseIce.sample(x, y, z, elevation) + paint.ice(x, y, z), 0, 1) } : baseIce;
+  const baseCities = createPlanetCities(r, terrain, ice);
+  const cities = paint?.cities ? {
+    ...(baseCities ?? {}),
+    sample(x, y, z, elevation, frozen, lightDot, footprint) {
+      const own = baseCities ? baseCities.sample(x, y, z, elevation, frozen, lightDot, footprint) : 0;
+      const painted = paint.cities(x, y, z);
+      if (painted <= 0 || (elevation < sea && frozen <= .5)) return own;
+      const t = clamp((lightDot + .10) / .25, 0, 1), night = 1 - t * t * (3 - 2 * t);
+      // Streets and blocks as the organic layout draws them, at the painted density.
+      const streets = Math.pow(clamp((noise(x * 320 + 7, y * 320 + 3, z * 320 + 11) - .5) * 2, 0, 1), 3);
+      const blocks = noise(x * 60 + 23, y * 60 + 71, z * 60 + 5);
+      return Math.max(own, clamp(painted * 1.3, 0, 1) * (.25 + streets * 3 + blocks * .4) * night * 1.4);
+    },
+  } : baseCities;
   const weather = !["gas", "greenhouse"].includes(r.style) && r.clouds > 0 ? createPlanetWeather(r, terrain, ice) : null;
-  const { noise, fbm, seaLevel: sea } = terrain;
+  const cloudShadowPerAlpha = r.cloudThickness / 100 * .3;
   const colors = Object.fromEntries(Object.entries(r.colors).map(([key, value]) => [key, rgb(value)]));
   const habitable = ["terrestrial", "ocean"].includes(r.style);
   const hotSurface = ["volcanic", "primordial"].includes(r.style);
@@ -452,72 +492,81 @@ export function createPlanetSurfaceSampler(recipe) {
   // Only consider craters intersecting the sample's octant, including edges.
   const craterBins = Array.from({ length: 8 }, (_, octant) => craters.filter(c =>
     [c.x, c.y, c.z].every((v, axis) => (octant & (1 << axis) ? v : -v) >= -c.radius * 1.2)));
-  const sample = (sx, sy, sz, bodyLight, footprint, riverFootprint) => {
-    let color = [0, 0, 0];
+  // One point lit by several suns. Everything that does not depend on the sun
+  // (terrain, ground colour fields, rivers, ocean, ice) is evaluated once and
+  // shaded per sun; the bake probes three suns this way. sample() is one sun.
+  const sampleProbes = (sx, sy, sz, lights, footprint, riverFootprint) => {
     const surface = gas || envelope ? null : terrain.surfaceAt(sx, sy, sz);
     const n = surface?.elevation ?? .5;
     const fine = gas || envelope ? .5 : .5 + (fbm(sx * 24 + 5, sy * 24 + 9, sz * 24 + 3, 3) - .5) * (1 - (surface?.landform?.flatten ?? 0) * .9);
     const wet = r.style !== "gas" && n < sea;
-    let gasEmission = null, gasShade = 1, lava = 0, ground = null, impact = null;
-    if (r.style === "gas") {
-      const surface = gas.sampleSurface(sx, sy, sz, bodyLight, footprint);
-      color = surface.color;
-      gasEmission = surface.emission;
-      gasShade = surface.shade;
-    } else if (envelope) {
-      const deck = greenhouse.sampleSurface(sx, sy, sz, bodyLight, footprint);
-      color = deck.color;
-      gasShade = deck.shade;
-    } else if (!wet) {
-      ground = groundMaterial.sample(sx, sy, sz, n, fine, surface.landform, bodyLight, footprint);
-      color = ground.color.map(v => v * ground.shade);
-      lava = ground.lava;
-      if (barrenCraters) {
-        impact = barrenCraters.sample(sx, sy, sz, bodyLight, footprint);
-        const visible = 1 - (surface.landform?.giantBasin ?? 0) * .88;
-        const normal = sx * bodyLight.x + sy * bodyLight.y + sz * bodyLight.z;
-        impact = { ...impact, coverage: impact.coverage * visible, albedo: 1 + (impact.albedo - 1) * visible,
-          normalLight: normal + (impact.normalLight - normal) * visible, shadow: 1 + (impact.shadow - 1) * visible };
-        color = ground.color.map(v => v * (ground.shade + (1 - ground.shade) * impact.coverage * .55) * impact.albedo);
-      }
-    }
+    const prepared = !gas && !envelope && !wet ? groundMaterial.prepare(sx, sy, sz, n, fine, surface.landform, footprint) : null;
+    const river = r.style !== "gas" && !wet && terrain.drainage ? terrain.riverSample(sx, sy, sz, riverFootprint) : null;
+    const oceanColor = wet ? ocean.sample(n).color : null;
+    const iceCover = ice.sample(sx, sy, sz, n);
+    const paintedCloud = paint?.clouds ? paint.clouds(sx, sy, sz) : 0;
     const octant = (sx >= 0 ? 1 : 0) | (sy >= 0 ? 2 : 0) | (sz >= 0 ? 4 : 0);
-    for (const crater of craterBins[octant]) {
-      const dx = sx - crater.x, dy = sy - crater.y, dz = sz - crater.z;
-      const distance2 = dx * dx + dy * dy + dz * dz;
-      if (distance2 >= crater.radius2) continue;
-      const distance = Math.sqrt(distance2) / crater.radius;
-      const rim = Math.exp(-(((distance - 1) * 10) ** 2));
-      const bowl = distance < 1 ? (1 - distance * distance) ** 2 : 0;
-      const slope = (distance < 1 ? distance * (1 - distance * distance) : 0) - 14 * (distance - 1) * rim;
-      const towardLight = (dx * bodyLight.x + dy * bodyLight.y + dz * bodyLight.z) / Math.max(.001, crater.radius * distance);
-      // Lit and shaded bowl walls replace the uniformly bright circular
-      // outline. Dusty ejecta tint the rim without making it luminous.
-      const visible = 1 - Math.max(surface?.landform?.giantBasin ?? 0, surface?.landform?.lavaBed ?? 0) * .88;
-      const craterShade = 1 + (clamp(1 - bowl * .10 - towardLight * slope * .55, .6, 1.3) - 1) * visible;
-      color = mix(color, colors.surfaceHigh, rim * .045 * visible).map(v => v * craterShade);
-    }
-    if (r.style !== "gas" && !wet) {
-      if (terrain.drainage) {
-        const river = terrain.riverSample(sx, sy, sz, riverFootprint);
+    return lights.map(bodyLight => {
+      let color = [0, 0, 0];
+      let gasEmission = null, gasShade = 1, lava = 0, ground = null, impact = null;
+      if (r.style === "gas") {
+        const surface = gas.sampleSurface(sx, sy, sz, bodyLight, footprint);
+        color = surface.color;
+        gasEmission = surface.emission;
+        gasShade = surface.shade;
+      } else if (envelope) {
+        const deck = greenhouse.sampleSurface(sx, sy, sz, bodyLight, footprint);
+        color = deck.color;
+        gasShade = deck.shade;
+      } else if (!wet) {
+        ground = groundMaterial.shadeFor(prepared, bodyLight);
+        color = ground.color.map(v => v * ground.shade);
+        lava = ground.lava;
+        if (barrenCraters) {
+          impact = barrenCraters.sample(sx, sy, sz, bodyLight, footprint);
+          const visible = 1 - (surface.landform?.giantBasin ?? 0) * .88;
+          const normal = sx * bodyLight.x + sy * bodyLight.y + sz * bodyLight.z;
+          impact = { ...impact, coverage: impact.coverage * visible, albedo: 1 + (impact.albedo - 1) * visible,
+            normalLight: normal + (impact.normalLight - normal) * visible, shadow: 1 + (impact.shadow - 1) * visible };
+          color = ground.color.map(v => v * (ground.shade + (1 - ground.shade) * impact.coverage * .55) * impact.albedo);
+        }
+      }
+      for (const crater of craterBins[octant]) {
+        const dx = sx - crater.x, dy = sy - crater.y, dz = sz - crater.z;
+        const distance2 = dx * dx + dy * dy + dz * dz;
+        if (distance2 >= crater.radius2) continue;
+        const distance = Math.sqrt(distance2) / crater.radius;
+        const rim = Math.exp(-(((distance - 1) * 10) ** 2));
+        const bowl = distance < 1 ? (1 - distance * distance) ** 2 : 0;
+        const slope = (distance < 1 ? distance * (1 - distance * distance) : 0) - 14 * (distance - 1) * rim;
+        const towardLight = (dx * bodyLight.x + dy * bodyLight.y + dz * bodyLight.z) / Math.max(.001, crater.radius * distance);
+        // Lit and shaded bowl walls replace the uniformly bright circular
+        // outline. Dusty ejecta tint the rim without making it luminous.
+        const visible = 1 - Math.max(surface?.landform?.giantBasin ?? 0, surface?.landform?.lavaBed ?? 0) * .88;
+        const craterShade = 1 + (clamp(1 - bowl * .10 - towardLight * slope * .55, .6, 1.3) - 1) * visible;
+        color = mix(color, colors.surfaceHigh, rim * .045 * visible).map(v => v * craterShade);
+      }
+      if (river) {
         const basinStrength = r.riverBasins / 100;
         // Vegetated alluvium surrounds channels; closed sinks collect lakes.
         const alluvium = mix(colors.surfaceLow, colors.surfaceHigh, .20);
         color = mix(color, alluvium, river.floodplain * basinStrength * .55);
         color = mix(color, shallowWater, Math.max(river.channel * .90, river.lake * basinStrength * .95));
       }
-    }
-    if (wet) {
-      color = ocean.sample(n).color;
-    }
-    const iceCover = ice.sample(sx, sy, sz, n);
-    // Solid ice textures already have their own fractures/craters. Mixed
-    // biomes get a separate snow and sea-ice layer over their terrain.
-    if (iceCover && r.style !== "ice") color = mix(color, colors.ice.map(v => v * (.98 + (fine - .5) * .04) * (ground?.shade ?? 1)), iceCover);
-    const cloud = weather?.sample(sx, sy, sz, bodyLight, footprint);
-    return { color, n, wet, ground, impact, gasEmission, gasShade, lava, iceCover, cloud, cloudCover: cloud?.alpha ?? 0 };
+      if (wet) color = oceanColor;
+      // Solid ice textures already have their own fractures/craters. Mixed
+      // biomes get a separate snow and sea-ice layer over their terrain.
+      if (iceCover && r.style !== "ice") color = mix(color, colors.ice.map(v => v * (.98 + (fine - .5) * .04) * (ground?.shade ?? 1)), iceCover);
+      let cloud = weather?.sample(sx, sy, sz, bodyLight, footprint);
+      if (cloud && paintedCloud) {
+        const alpha = clamp(cloud.alpha + paintedCloud, 0, 1);
+        cloud = { ...cloud, alpha, shadow: clamp(cloud.shadow + (alpha - cloud.alpha) * cloudShadowPerAlpha, 0, 1) };
+      }
+      return { color, n, wet, ground, impact, gasEmission, gasShade, lava, iceCover, cloud, cloudCover: cloud?.alpha ?? 0 };
+    });
   };
-  return { r, terrain, ice, cities, weather, colors, habitable, hotSurface, envelope, gas, greenhouse, groundMaterial, barrenCraters, noise, fbm, sea, sample };
+  const sample = (sx, sy, sz, bodyLight, footprint, riverFootprint) => sampleProbes(sx, sy, sz, [bodyLight], footprint, riverFootprint)[0];
+  return { r, terrain, ice, cities, weather, colors, habitable, hotSurface, envelope, gas, greenhouse, groundMaterial, barrenCraters, noise, fbm, sea, sample, sampleProbes };
 }
 
 function* planetPixelRows(recipe, requestedSize, { view = "portrait", lightDirection = 0, ringLayer = "all", viewport = null } = {}) {
@@ -728,10 +777,6 @@ function pixelsToCanvas(rendered) {
   return canvas;
 }
 
-function planetCanvas(recipe, size, options = {}) {
-  return pixelsToCanvas(renderPlanetPixels(recipe, size, options));
-}
-
 export function isProceduralPlanet(body) {
   return !!body?.procedural && String(body?.image ?? "").includes("sta2e-procedural-");
 }
@@ -772,17 +817,47 @@ export function planetSceneBodyScale(body) {
   return .68;
 }
 
+/** Whether the world asks for the GPU renderer (setting `planetRenderer`). */
+export function useGpuPlanetRenderer() {
+  try { return game.settings.get("sta2e-toolkit", "planetRenderer") === "gpu"; } catch { return false; }
+}
+
+/**
+ * Renders planet art for saving with the world's renderer. The GPU path
+ * (planet-gl.js, loaded on demand so this module stays free of it) declines
+ * stars, asteroids and views too close for its bake, and any failure falls
+ * back here; `renderer` says which one drew it.
+ */
+export async function renderPlanetArt(recipe, size, options = {}) {
+  if (useGpuPlanetRenderer()) {
+    try {
+      const gl = await import("./planet-gl.js");
+      const { bakeWorkersAvailable } = await import("./planet-bake.js");
+      // Without bake workers a full bake runs on the main thread for minutes; the CPU renderer is faster then.
+      if (gl.planetGlAvailable() && gl.planetGpuFaceSize(recipe, size, options) && await bakeWorkersAvailable())
+        return { rendered: await gl.renderPlanetPixelsGL(recipe, size, options), renderer: "gpu" };
+    } catch (error) {
+      console.warn("sta2e-toolkit | GPU planet renderer failed; drawing on the CPU instead.", error);
+    }
+  }
+  return { rendered: await renderPlanetPixelsAsync(recipe, size, options), renderer: "cpu" };
+}
+
 /** Render with `options` and upload as `<stem>-<tag>.webp`; returns the stored path. */
 async function uploadProceduralRender(body, actorId, normalized, tag, options, onProgress = () => {}) {
   const safe = value => String(value).replace(/[^A-Za-z0-9_-]/g, "");
   if (!safe(actorId) || !safe(body.id)) throw new Error("A saved system and body are required.");
   const hash = planetSeedHash(JSON.stringify(normalized)).toString(16);
-  // Immutable recipe filenames preserve art in scenes already created from a prior seed.
-  const stem = `sta2e-procedural-${safe(actorId)}-${safe(body.id)}-${hash}`;
   const FP = foundry.applications.apps.FilePicker.implementation;
   const dir = `worlds/${game.world.id}/sta2e-procedural-planets`;
   try { await FP.createDirectory("data", dir); } catch { /* Upload reports inaccessible directories. */ }
-  const canvas = pixelsToCanvas(await renderPlanetPixelsAsync(normalized, normalized.resolution, { ...options, onProgress: value => onProgress(value * .90, "Rendering") }));
+  const { rendered, renderer } = await renderPlanetArt(normalized, normalized.resolution, { ...options, onProgress: value => onProgress(value * .90, "Rendering") });
+  // Immutable recipe filenames preserve art in scenes already created from a
+  // prior seed. GPU art gets its own name, so switching renderer never
+  // overwrites (or serves a cached copy of) the other one's file; the hash
+  // stays last, which is what proceduralSceneImageIsCurrent matches.
+  const stem = `sta2e-procedural-${safe(actorId)}-${safe(body.id)}${renderer === "gpu" ? "-gpu" : ""}-${hash}`;
+  const canvas = pixelsToCanvas(rendered);
   onProgress(.90, "Encoding");
   let blob;
   try { blob = await new Promise(resolve => canvas.toBlob(resolve, "image/webp", .98)); }
@@ -837,403 +912,6 @@ export async function saveProceduralViewCrop(body, actorId, recipe, { view = "sc
   } catch (error) { progress.fail(); throw error; }
 }
 
-const escapeHtml = value => String(value).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-
-/** Returns artwork only on Apply; Cancel never uploads or changes the actor. */
-export async function promptProceduralPlanet(body, actorId) {
-  const initial = normalizePlanetRecipe(body.procedural || {}, body);
-  let result = null;
-  const read = root => normalizePlanetRecipe({
-    seed: root.querySelector('[name="seed"]').value,
-    style: root.querySelector('[name="style"]').value,
-    texture: root.querySelector('[name="texture"]').value,
-    palette: root.querySelector('[name="palette"]').value,
-    customColors: root.querySelector('[name="customColors"]').checked,
-    mineralVariation: root.querySelector('[name="mineralVariation"]').value,
-    gasColors: Array.from({ length: Number(root.querySelector('[name="gasColorCount"]').value) }, (_, i) => root.querySelector(`[name="gasColor-${i}"]`).value),
-    hotGlow: root.querySelector('[name="hotGlow"]').value,
-    gasCloudRelief: root.querySelector('[name="gasCloudRelief"]').value,
-    envelopeRelief: root.querySelector('[name="envelopeRelief"]').value,
-    envelopeStorms: root.querySelector('[name="envelopeStorms"]').value,
-    colors: Object.fromEntries(Object.keys(PLANET_COLOR_LABELS).map(key => [key, root.querySelector(`[name="color-${key}"]`).value])),
-    water: root.querySelector('[name="water"]').value,
-    mountains: root.querySelector('[name="mountains"]').value,
-    biomeDetail: root.querySelector('[name="biomeDetail"]').value,
-    desertDetail: root.querySelector('[name="desertDetail"]').value,
-    volcanicDetail: root.querySelector('[name="volcanicDetail"]').value,
-    lavaGlow: root.querySelector('[name="lavaGlow"]').value,
-    lavaBasins: root.querySelector('[name="lavaBasins"]').value,
-    superVolcanoes: root.querySelector('[name="superVolcanoes"]').value,
-    toxicClouds: root.querySelector('[name="toxicClouds"]').value,
-    oceanShading: root.querySelector('[name="oceanShading"]').value,
-    crustPlates: root.querySelector('[name="crustPlates"]').value,
-    craterDensity: root.querySelector('[name="craterDensity"]').value,
-    fissureDensity: root.querySelector('[name="fissureDensity"]').value,
-    canyons: root.querySelector('[name="canyons"]').value,
-    impactBasins: root.querySelector('[name="impactBasins"]').value,
-    shieldVolcanoes: root.querySelector('[name="shieldVolcanoes"]').value,
-    lavaBeds: root.querySelector('[name="lavaBeds"]').value,
-    giantImpactBasin: root.querySelector('[name="giantImpactBasin"]').value,
-    rivers: root.querySelector('[name="rivers"]').value,
-    riverBasins: root.querySelector('[name="riverBasins"]').value,
-    cities: root.querySelector('[name="cities"]').value,
-    cityStyle: root.querySelector('[name="cityStyle"]').value,
-    citySize: root.querySelector('[name="citySize"]').value,
-    phaseAngle: root.querySelector('[name="phaseAngle"]').value,
-    atmosphereGlow: root.querySelector('[name="atmosphereGlow"]').value,
-    atmosphereColor: root.querySelector('[name="atmosphereColor"]').value,
-    nightBrightness: root.querySelector('[name="nightBrightness"]').value,
-    mountainShadows: root.querySelector('[name="mountainShadows"]').value,
-    clouds: root.querySelector('[name="clouds"]').value,
-    iceCoverage: root.querySelector('[name="iceCoverage"]').value,
-    cloudStyle: root.querySelector('[name="cloudStyle"]').value,
-    cloudThickness: root.querySelector('[name="cloudThickness"]').value,
-    cloudRelief: root.querySelector('[name="cloudRelief"]').value,
-    storminess: root.querySelector('[name="storminess"]').value,
-    hurricanes: root.querySelector('[name="hurricanes"]').value,
-    rings: root.querySelector('[name="rings"]').checked,
-    ringStyle: root.querySelector('[name="ringStyle"]').value,
-    ringDensity: root.querySelector('[name="ringDensity"]').value,
-    ringColor: root.querySelector('[name="ringColor"]').value,
-    axialTilt: root.querySelector('[name="axialTilt"]').value,
-    resolution: root.querySelector('[name="resolution"]').value,
-    stellarLuminosity: initial.stellarLuminosity,
-    stellarFlares: root.querySelector('[name="stellarFlares"]').value,
-    stellarDetail: root.querySelector('[name="stellarDetail"]').value,
-    stellarGlow: root.querySelector('[name="stellarGlow"]').value,
-    lensFlare: root.querySelector('[name="lensFlare"]').value,
-  }, body);
-  await foundry.applications.api.DialogV2.wait({
-    modal: true,
-    window: { title: `Procedural Body — ${body.name || body.role || "Unnamed body"}` },
-    position: { width: 640 },
-    content: `<div class="sta2e-planet-generator">
-      <div class="sta2e-planet-previews">
-        <figure><div data-planet-preview="portrait" role="img" aria-label="Side view for information"></div><figcaption>Information • Side view</figcaption></figure>
-        <figure><div data-planet-preview="scene" role="img" aria-label="Polar view for scene maps"></div><figcaption>Scene map • Polar / tilted view</figcaption></figure>
-      </div>
-      <p>Two views of the same body. The seed and controls reproduce its surface, atmosphere, and shape.</p>
-      <p data-celestial-help></p>
-      <label>Seed <input name="seed" maxlength="128" value="${escapeHtml(initial.seed)}"></label>
-      <button type="button" data-new-seed><i class="fas fa-dice"></i> New seed</button>
-      <label>Appearance <select name="style">${Object.entries(PLANET_STYLES).map(([key, label]) => `<option value="${key}" ${key === initial.style ? "selected" : ""}>${label}</option>`).join("")}</select></label>
-      <details open><summary>Colors and texture</summary><div class="sta2e-planet-options">
-        <label>Texture <select name="texture"></select></label>
-        <label>Palette <select name="palette"></select></label>
-        <label><input name="customColors" type="checkbox" ${initial.customColors ? "checked" : ""}> Customize colors</label>
-        <div data-gas-options>
-          <label>Cloud colors <select name="gasColorCount">${[3, 4, 5, 6, 7, 8].map(count => `<option value="${count}" ${count === (initial.gasColors.length || 6) ? "selected" : ""}>${count} colors</option>`).join("")}</select></label>
-          <div class="sta2e-planet-colors">${Array.from({ length: 8 }, (_, i) => `<label data-gas-color="${i}">Cloud color ${i + 1}<input type="color" name="gasColor-${i}" value="${initial.gasColors[i] ?? "#fff3df"}"></label>`).join("")}</div>
-          <p>Colors blend in order through dark belts, middle clouds, and bright zones. Enable Customize colors to choose 3–8 colors.</p>
-          <label data-hot-glow>Cloud glow <input name="hotGlow" type="range" min="0" max="100" value="${initial.hotGlow}"><output data-value-for="hotGlow"></output></label>
-          <label>Gas cloud relief and shadows <input name="gasCloudRelief" type="range" min="0" max="100" value="${initial.gasCloudRelief}"><output data-value-for="gasCloudRelief"></output></label>
-          <p>Raised cloud bands and storms catch the sunlight and shade lower decks. Adjust relief separately from cloud colors and hot-atmosphere glow; 0 restores the simpler lighting.</p>
-          <p data-hot-help>Hot Jupiter adds a stylized fire / plasma appearance with glowing plumes and filaments. Try Ember, Plasma, or Stellar palettes. Glow at 0 uses reflected light only.</p>
-          <p data-ice-help>Ice giants show atmospheric haze, subdued bands, and pale clouds. Hazy gives a calmer Uranus-inspired appearance; Stormy adds darker vortices and bright companion clouds. Try the Uranus, Neptune, or Cold teal palettes.</p>
-        </div>
-        <div class="sta2e-planet-colors">${Object.entries(PLANET_COLOR_LABELS).map(([key, label]) => `<label>${label}<input type="color" name="color-${key}" value="${initial.colors[key]}"></label>`).join("")}</div>
-        <p data-solid-help>Water can be blue, green, purple, or any custom color. For volcanic worlds it also colors lava.</p>
-        <div data-envelope-options>
-          <label>Dense cloud relief and shadows <input name="envelopeRelief" type="range" min="0" max="100" value="${initial.envelopeRelief}"><output data-value-for="envelopeRelief"></output></label>
-          <label>Cloud turbulence <input name="envelopeStorms" type="range" min="0" max="100" value="${initial.envelopeStorms}"><output data-value-for="envelopeStorms"></output></label>
-          <p>Venus-like worlds have raised cream and ochre cloud fronts. Demon worlds favor dark crimson, tangled storm fronts and ominous cloud troughs. Try Demon crimson or Inferno for dark reds, or Copper / sulfur for warmer clouds. Relief 0 removes directional cloud shading; turbulence 0 calms the storm billows. The cloud envelope remains fully opaque.</p>
-        </div>
-        <div data-volcanic-detail>
-          <label>Volcanic terrain detail <input name="volcanicDetail" type="range" min="0" max="100" value="${initial.volcanicDetail}"><output data-value-for="volcanicDetail"></output></label>
-          <label>Lava glow <input name="lavaGlow" type="range" min="0" max="100" value="${initial.lavaGlow}"><output data-value-for="lavaGlow"></output></label>
-          <p>Dark cooling rafts interrupt molten lava; brighter hot cores have soft warm shoulders and remain visible at night. Lava glow 0 disables thermal light. Clouds, water and ice can hide it.</p>
-          <p>Reveal broken basalt highlands, broad mountains, ash mantles, sulfur deposits and cooling lava rafts. 0 uses the simpler surface material. Mountains and Mountain shadows control range relief.</p>
-        </div>
-        <div data-mineral-options>
-          <label data-desert-detail>Desert surface detail <input name="desertDetail" type="range" min="0" max="100" value="${initial.desertDetail}"><output data-value-for="desertDetail"></output></label>
-          <p data-desert-help>Blend sand seas, exposed bedrock, localized mesas, and pale salt flats. 0 restores the simpler desert material. Use Mountains and Mountain shadows to adjust the wider ranges and their lighting.</p>
-          <label>Rock / mineral variation <input name="mineralVariation" type="range" min="0" max="100" value="${initial.mineralVariation}"><output data-value-for="mineralVariation"></output></label>
-          <p>Mix exposed rock and pale or colored mineral deposits with the soil and dust colors. 0 keeps the base soil palette; higher values reveal stronger regional contrasts. Try Mars, Mesa, Mineral desert, Lunar, or Iron-rich. Enable Customize colors to edit Exposed rock and Mineral deposits. Colors preserve the terrain and landform positions.</p>
-        </div>
-      </div></details>
-      <details data-star-options open><summary>Solar flares and glow</summary><div class="sta2e-planet-options">
-        <label>Photosphere detail <input name="stellarDetail" type="range" min="0" max="100" value="${initial.stellarDetail}"><output data-value-for="stellarDetail"></output></label>
-        <label>Solar flares <input name="stellarFlares" type="range" min="0" max="100" value="${initial.stellarFlares}"><output data-value-for="stellarFlares"></output></label>
-        <label>Corona / glow <input name="stellarGlow" type="range" min="0" max="100" value="${initial.stellarGlow}"><output data-value-for="stellarGlow"></output></label>
-        <label>Lens flare <input name="lensFlare" type="range" min="0" max="100" value="${initial.lensFlare}"><output data-value-for="lensFlare"></output></label>
-        <p>Photosphere detail adds convection cells, dark lanes, bright active regions and layered starspots. White dwarfs keep a smoother surface; brown dwarfs keep their dim cloud bands. Solar flares have bright cores and soft plasma envelopes; the corona has a bright inner rim and uneven outer streamers. Lens flare adds restrained camera streaks. Each effect can be turned off at 0. These effects are baked into the artwork.</p>
-      </div></details>
-      <details><summary>Surface, water, and civilization</summary><div class="sta2e-planet-options">
-        <label>Surface water <input name="water" type="range" min="0" max="100" value="${initial.water}"><output data-value-for="water"></output></label>
-        <label>Ice coverage <input name="iceCoverage" type="range" min="0" max="100" value="${initial.iceCoverage}"><output data-value-for="iceCoverage"></output></label>
-        <p>Ice coverage is the approximate fraction of the whole surface frozen, including sea ice. It grows from the poles and favors high terrain. 0 removes snow and ice from mixed biomes; 100 freezes the surface. For mixed ice and exposed terrain, use a terrestrial, ocean, desert, or rocky appearance; the Ice appearance remains entirely icy.</p>
-        <label>Mountains <input name="mountains" type="range" min="0" max="100" value="${initial.mountains}"><output data-value-for="mountains"></output></label>
-        <div data-biome-options>
-          <label>Biome detail <input name="biomeDetail" type="range" min="0" max="100" value="${initial.biomeDetail}"><output data-value-for="biomeDetail"></output></label>
-          <p>Blend forest cover, grasslands, desert formations, tundra, and alpine ridges across Class M and ocean worlds. Moisture, latitude, and elevation shape the transitions. Higher values strengthen texture and terrain shading while preserving coastlines and your palette. 0 uses the simpler surface colors. Mountain snow follows the ice coverage control.</p>
-        </div>
-        <div data-ocean-depth-options>
-          <label>Ocean depth shading <input name="oceanShading" type="range" min="0" max="100" value="${initial.oceanShading}"><output data-value-for="oceanShading"></output></label>
-          <p>Shallow shelves use lighter water colors; deeper basins and trenches use darker shades. Colors follow the seafloor and the selected ocean palette. 0 restores the simpler ocean shading.</p>
-        </div>
-        <label data-crater-control>Crater density <input name="craterDensity" type="range" min="0" max="100" value="${initial.craterDensity}"><output data-value-for="craterDensity"></output></label>
-        <p data-crater-help>Desert, barren, and icy worlds can mix impact craters with any terrain texture. 0 removes craters; higher values add more to the same landscape. For a Mars-like Class-K world, try Desert, Badlands, the Mars palette, and 30–60 crater density with low cloud cover.</p>
-        <label>River density <input name="rivers" type="range" min="0" max="100" value="${initial.rivers}"><output data-value-for="rivers"></output></label>
-        <label>River basins <input name="riverBasins" type="range" min="0" max="100" value="${initial.riverBasins}"><output data-value-for="riverBasins"></output></label>
-        <p>Tributaries join larger downhill channels. River basins add alluvial floodplains and small lakes in closed drainage depressions on Class M worlds. Both features need rivers and surface water.</p>
-        <label>City lights <input name="cities" type="range" min="0" max="100" value="${initial.cities}"><output data-value-for="cities"></output></label>
-        <div data-city-options>
-          <label>Settlement layout <select name="cityStyle">${Object.entries(PLANET_CITY_STYLES).map(([key, label]) => `<option value="${key}" ${initial.cityStyle === key ? "selected" : ""}>${label}</option>`).join("")}</select></label>
-          <label>Settlement size <input name="citySize" type="range" min="0" max="100" value="${initial.citySize}"><output data-value-for="citySize"></output></label>
-          <p>Automatic uses domed colonies on barren and ice worlds, and organic city clusters elsewhere. Linked circular cities have small central rings, radial avenues, large outer rings, and illuminated routes joining nearby cities. Planned grids, circular cities, and domes use discrete settlements; Size controls their visible footprint. Domes and circular layouts can occupy frozen terrain, including solid sea ice. Linked routes avoid open water. Lights fade in daylight and beneath clouds; settlements are exaggerated for visibility from orbit.</p>
-        </div>
-        <p>Water fills low basins on solid worlds; Class-K defaults to traces (3%). Rivers need water and follow downhill paths. City lights appear on land near the night side and are off at 0; this does not change the population record.</p>
-      </div></details>
-      <details data-geology-options open><summary>Canyons and landforms</summary><div class="sta2e-planet-options">
-        <label>Crust plates <select name="crustPlates">${Object.entries(PLANET_CRUST_TYPES).map(([key, label]) => `<option value="${key}" ${key === initial.crustPlates ? "selected" : ""}>${label}</option>`).join("")}</select></label>
-        <p data-crust-result></p>
-        <p>Seeded choice determines whether a world has active plates. Active plates shape continental provinces, mountain belts, rifts, trenches, and seafloor ridges. Ancient plates retain gentler remnants; No crust plates uses the noise-based terrain. Changing this choice rebuilds landforms and river routes while preserving the requested water coverage. This is an illustrative geological model.</p>
-        <div data-fissure-options>
-          <label>Fissure density <input name="fissureDensity" type="range" min="0" max="100" value="${initial.fissureDensity}"><output data-value-for="fissureDensity"></output></label>
-          <p>Add narrow cracks with dark interiors and subtle raised edges to desert, barren, and icy worlds. 0 removes fissures, including the cracks in Fractured ice; higher values add more to the same seeded pattern. These fine surface markings do not change elevation or river routes. Water, snow cover, and clouds can hide them.</p>
-        </div>
-        <label>Canyon strength <input name="canyons" type="range" min="0" max="100" value="${initial.canyons}"><output data-value-for="canyons"></output></label>
-        <label>Impact basins <input name="impactBasins" type="range" min="0" max="100" value="${initial.impactBasins}"><output data-value-for="impactBasins"></output></label>
-        <label>Shield volcanoes <input name="shieldVolcanoes" type="range" min="0" max="100" value="${initial.shieldVolcanoes}"><output data-value-for="shieldVolcanoes"></output></label>
-        <div data-lava-bed-options>
-          <label>Volcanic flats / ancient lava beds <input name="lavaBeds" type="range" min="0" max="100" value="${initial.lavaBeds}"><output data-value-for="lavaBeds"></output></label>
-          <label data-giant-basin-control>Giant impact basin <input name="giantImpactBasin" type="range" min="0" max="100" value="${initial.giantImpactBasin}"><output data-value-for="giantImpactBasin"></output></label>
-          <p>Volcanic flats add cooled basalt plains with lobed flow margins and winding rilles. On volcanic and primordial worlds, some channels remain molten. 0 disables a feature; increasing strength preserves its placement.</p>
-          <p data-giant-basin-help>Giant impact basin creates broad smooth lowlands beside rougher highlands. For Mars-inspired terrain, try Single / stagnant crust or Ancient / inactive plates, Giant impact basin 70–90, Volcanic flats 40–65, and moderate crater density. The giant-impact origin of Mars's hemispheric contrast is a hypothesis; this is an illustrative terrain option.</p>
-        </div>
-        <div data-hot-geology>
-          <label>Lava basins <input name="lavaBasins" type="range" min="0" max="100" value="${initial.lavaBasins}"><output data-value-for="lavaBasins"></output></label>
-          <label>Supervolcano calderas <input name="superVolcanoes" type="range" min="0" max="100" value="${initial.superVolcanoes}"><output data-value-for="superVolcanoes"></output></label>
-          <p>Lava basins form depressed molten pools bordered by solid rock. Supervolcanoes add wide collapsed calderas, broken raised rims and ash deposits. Shield volcanoes have molten summit vents; canyon floors carry lava below rocky walls. Cooling and developing primordial worlds have less molten terrain. 0 removes a feature; strength preserves its seeded location.</p>
-        </div>
-        <p>Add branching chasms, broad depressed basins with raised rims, and wide volcanic mountains with summit calderas. 0 disables a feature; higher values strengthen its relief without moving it. Landforms change elevations, water basins, and river routes. Water, ice, and clouds can hide them. Molten vents and canyon floors appear on volcanic and primordial worlds.</p>
-        <p>For a Mars-like Class-K, try Badlands with the Mars palette, Canyon strength 65, Impact basins 45, Shield volcanoes 40, and Crater density 30. Use low water and cloud cover to expose the geology. Features are exaggerated for visibility from space.</p>
-      </div></details>
-      <details data-weather-options open><summary>Clouds and weather</summary><div class="sta2e-planet-options">
-        <label>Cloud pattern <select name="cloudStyle">${Object.entries(PLANET_CLOUD_STYLES).map(([key, label]) => `<option value="${key}" ${key === initial.cloudStyle ? "selected" : ""}>${label}</option>`).join("")}</select></label>
-        <label>Cloud cover <input name="clouds" type="range" min="0" max="100" value="${initial.clouds}"><output data-value-for="clouds"></output></label>
-        <label>Cloud thickness <input name="cloudThickness" type="range" min="0" max="100" value="${initial.cloudThickness}"><output data-value-for="cloudThickness"></output></label>
-        <label>Cloud relief and shadows <input name="cloudRelief" type="range" min="0" max="100" value="${initial.cloudRelief}"><output data-value-for="cloudRelief"></output></label>
-        <label data-toxic-clouds>Sulfur / toxic cloud variation <input name="toxicClouds" type="range" min="0" max="100" value="${initial.toxicClouds}"><output data-value-for="toxicClouds"></output></label>
-        <label>Storminess <input name="storminess" type="range" min="0" max="100" value="${initial.storminess}"><output data-value-for="storminess"></output></label>
-        <label>Hurricane systems <input name="hurricanes" type="range" min="0" max="8" step="1" value="${initial.hurricanes}"><output data-value-for="hurricanes"></output></label>
-        <p>Mix low cloud decks, thin high clouds, and bright storm towers with soft ground shadows. Thickness controls opacity; storminess adds convective clouds. Cover or thickness at 0 clears all clouds. Hurricanes have eyes and spiral bands and need unfrozen tropical water; a world may support fewer than requested. Weather is a static artistic snapshot, shared by both views.</p>
-      </div></details>
-      <details data-planet-lighting-options><summary>Sunlight and shadow</summary><div class="sta2e-planet-options">
-        <div data-atmosphere-options>
-          <label>Atmosphere glow <input name="atmosphereGlow" type="range" min="0" max="100" value="${initial.atmosphereGlow}"><output data-value-for="atmosphereGlow"></output></label>
-          <label>Atmosphere glow color <input name="atmosphereColor" type="color" value="${initial.atmosphereColor}"></label>
-          <p>A soft atmospheric glow along the sunlit edge. Adjust its strength and color independently of cloud cover. Barren worlds start with no glow.</p>
-        </div>
-        <label>Sun angle <input name="phaseAngle" type="range" min="0" max="180" value="${initial.phaseAngle}"><output data-value-for="phaseAngle"></output></label>
-        <label>Night-side brightness <input name="nightBrightness" type="range" min="0" max="20" value="${initial.nightBrightness}"><output data-value-for="nightBrightness"></output></label>
-        <label>Mountain shadows <input name="mountainShadows" type="range" min="0" max="100" value="${initial.mountainShadows}"><output data-value-for="mountainShadows"></output></label>
-        <p>Sun angle controls the visible day/night split: 0° is fully lit, 90° is half lit, and higher angles form a crescent. The default 65° exposes a broader night side. Night-side brightness adds faint surface visibility; 0 gives an unlit surface. City lights and thermal glow remain visible in darkness. Lighting, clouds, and ring shadows share the same sun direction in both views.</p>
-      </div></details>
-      <details><summary>Rings, view, and export quality</summary><div class="sta2e-planet-options">
-      <label><input name="rings" type="checkbox" ${initial.rings ? "checked" : ""}> Planetary rings</label>
-      <label>Ring structure <select name="ringStyle">${Object.entries(RING_STYLES).map(([key, label]) => `<option value="${key}" ${initial.ringStyle === key ? "selected" : ""}>${label}</option>`).join("")}</select></label>
-      <label>Ring density <input name="ringDensity" type="range" min="0" max="100" value="${initial.ringDensity}"><output data-value-for="ringDensity"></output></label>
-      <label>Ring color <input name="ringColor" type="color" value="${initial.ringColor}"></label>
-      <label>Axial tilt (scene view) <input name="axialTilt" type="number" min="0" max="180" step="0.5" value="${initial.axialTilt}">°</label>
-      <p>0° looks straight down the north pole; 90° looks along the equator; 180° looks down the south pole. The information portrait keeps its side view.</p>
-      <label>Texture quality <select name="resolution">${PLANET_RESOLUTIONS.map(size => `<option value="${size}" ${initial.resolution === size ? "selected" : ""}>${size / 1024}K (${size} × ${size})${size === 2048 ? " — recommended" : ""}</option>`).join("")}</select></label>
-      <p>Previews use reduced resolution. 4K takes longer and uses more texture memory; exported artwork includes the full surface detail.</p>
-      </div></details>
-      <p>Appearance controls change artwork; planet classification and survey details remain editable on the sheet.</p>
-    </div>`,
-    render: (_event, dialog) => {
-      const root = dialog.element;
-      const populateChoices = recipe => {
-        root.querySelector('[name="texture"]').innerHTML = Object.entries(PLANET_TEXTURES[recipe.style]).map(([key, label]) => `<option value="${key}" ${key === recipe.texture ? "selected" : ""}>${label}</option>`).join("");
-        root.querySelector('[name="palette"]').innerHTML = `<option value="seeded" ${recipe.palette === "seeded" ? "selected" : ""}>Seeded variation</option>` + Object.entries(PLANET_PALETTES[recipe.style]).map(([key, value]) => `<option value="${key}" ${key === recipe.palette ? "selected" : ""}>${value.label}</option>`).join("");
-      };
-      const preview = () => {
-        const recipe = read(root);
-        const gas = recipe.style === "gas", hot = gas && recipe.texture === "hot";
-        const stellar = recipe.style === "star", asteroid = recipe.style === "asteroid", envelope = recipe.style === "greenhouse";
-        const noSurface = gas || stellar || asteroid || envelope;
-        root.querySelector('[data-envelope-options]').hidden = !envelope;
-        for (const key of ["envelopeRelief", "envelopeStorms"]) {
-          root.querySelector(`[name="${key}"]`).disabled = !envelope;
-          root.querySelector(`[data-value-for="${key}"]`).textContent = `${recipe[key]}%`;
-        }
-        root.querySelector('[data-city-options]').hidden = noSurface;
-        root.querySelector('[name="cityStyle"]').disabled = noSurface || !recipe.cities;
-        const plannedCities = recipe.cityStyle === "auto" ? ["barren", "ice"].includes(recipe.style) : recipe.cityStyle !== "organic";
-        root.querySelector('[name="citySize"]').disabled = noSurface || !recipe.cities || !plannedCities;
-        root.querySelector('[data-value-for="citySize"]').textContent = `${recipe.citySize}`;
-        root.querySelector('[data-planet-lighting-options]').hidden = stellar;
-        root.querySelector('[data-atmosphere-options]').hidden = stellar || asteroid;
-        root.querySelector('[name="atmosphereGlow"]').disabled = stellar || asteroid;
-        root.querySelector('[name="atmosphereColor"]').disabled = stellar || asteroid;
-        root.querySelector('[data-value-for="atmosphereGlow"]').textContent = `${recipe.atmosphereGlow}%`;
-        for (const key of ["phaseAngle", "nightBrightness", "mountainShadows"]) {
-          root.querySelector(`[name="${key}"]`).disabled = stellar || (key === "mountainShadows" && (!["terrestrial", "ocean", "desert", "volcanic", "primordial"].includes(recipe.style) || !recipe.mountains));
-          root.querySelector(`[data-value-for="${key}"]`).textContent = `${recipe[key]}${key === "phaseAngle" ? "°" : "%"}`;
-        }
-        root.querySelector('[name="iceCoverage"]').disabled = noSurface || recipe.style === "ice";
-        root.querySelector('[data-value-for="iceCoverage"]').textContent = `${recipe.iceCoverage}%`;
-        const crateredSurface = ["desert", "barren", "ice"].includes(recipe.style);
-        const biomeSurface = ["terrestrial", "ocean"].includes(recipe.style);
-        root.querySelector('[data-biome-options]').hidden = !biomeSurface;
-        root.querySelector('[name="biomeDetail"]').disabled = !biomeSurface;
-        root.querySelector('[data-value-for="biomeDetail"]').textContent = `${recipe.biomeDetail}`;
-        root.querySelector('[data-desert-detail]').hidden = recipe.style !== "desert";
-        root.querySelector('[data-desert-help]').hidden = recipe.style !== "desert";
-        root.querySelector('[name="desertDetail"]').disabled = recipe.style !== "desert";
-        root.querySelector('[data-value-for="desertDetail"]').textContent = `${recipe.desertDetail}%`;
-        root.querySelector('[data-crater-control]').hidden = !crateredSurface;
-        root.querySelector('[data-crater-help]').hidden = !crateredSurface;
-        root.querySelector('[name="craterDensity"]').disabled = !crateredSurface;
-        root.querySelector('[data-value-for="craterDensity"]').textContent = `${recipe.craterDensity}`;
-        root.querySelector('[data-fissure-options]').hidden = !crateredSurface;
-        root.querySelector('[name="fissureDensity"]').disabled = !crateredSurface;
-        root.querySelector('[data-value-for="fissureDensity"]').textContent = `${recipe.fissureDensity}`;
-        root.querySelector('[data-geology-options]').hidden = noSurface;
-        root.querySelector('[name="crustPlates"]').disabled = noSurface;
-        const resolvedCrust = createPlanetTerrain(recipe).crust;
-        root.querySelector('[data-crust-result]').textContent = noSurface ? "" : resolvedCrust ? `${PLANET_CRUST_TYPES[resolvedCrust.mode]}: ${resolvedCrust.plates.length} seeded provinces.` : "No crust plates: terrain forms without plate boundaries.";
-        root.querySelector('[data-ocean-depth-options]').hidden = noSurface;
-        root.querySelector('[name="oceanShading"]').disabled = noSurface || !recipe.water;
-        root.querySelector('[data-value-for="oceanShading"]').textContent = `${recipe.oceanShading}`;
-        const dryGeology = ["desert", "barren"].includes(recipe.style);
-        const hotGeology = ["volcanic", "primordial"].includes(recipe.style);
-        root.querySelector('[data-volcanic-detail]').hidden = !hotGeology;
-        root.querySelector('[data-hot-geology]').hidden = !hotGeology;
-        root.querySelector('[data-toxic-clouds]').hidden = !hotGeology;
-        for (const key of ["volcanicDetail", "lavaGlow", "lavaBasins", "superVolcanoes", "toxicClouds"]) {
-          root.querySelector(`[name="${key}"]`).disabled = !hotGeology || (key === "toxicClouds" && (!recipe.clouds || !recipe.cloudThickness));
-          root.querySelector(`[data-value-for="${key}"]`).textContent = `${recipe[key]}%`;
-        }
-        root.querySelector('[data-lava-bed-options]').hidden = !dryGeology && !hotGeology;
-        root.querySelector('[data-giant-basin-control]').hidden = !dryGeology;
-        root.querySelector('[data-giant-basin-help]').hidden = !dryGeology;
-        root.querySelector('[name="lavaBeds"]').disabled = !dryGeology && !hotGeology;
-        root.querySelector('[data-value-for="lavaBeds"]').textContent = `${recipe.lavaBeds}`;
-        root.querySelector('[name="giantImpactBasin"]').disabled = !dryGeology;
-        root.querySelector('[data-value-for="giantImpactBasin"]').textContent = `${recipe.giantImpactBasin}`;
-        for (const key of ["canyons", "impactBasins", "shieldVolcanoes"]) {
-          root.querySelector(`[name="${key}"]`).disabled = noSurface;
-          root.querySelector(`[data-value-for="${key}"]`).textContent = `${recipe[key]}`;
-        }
-        root.querySelector('[data-weather-options]').hidden = noSurface;
-        root.querySelector('[name="cloudStyle"]').disabled = noSurface || !recipe.clouds;
-        for (const key of ["cloudThickness", "cloudRelief", "storminess", "hurricanes"]) {
-          root.querySelector(`[name="${key}"]`).disabled = noSurface || !recipe.clouds || (key !== "cloudThickness" && !recipe.cloudThickness)
-            || (key === "hurricanes" && (!recipe.water || recipe.iceCoverage === 100));
-          root.querySelector(`[data-value-for="${key}"]`).textContent = `${recipe[key]}${key === "hurricanes" ? "" : "%"}`;
-        }
-        root.querySelector('[data-star-options]').hidden = !stellar;
-        for (const key of ["stellarDetail", "stellarFlares", "stellarGlow", "lensFlare"]) {
-          root.querySelector(`[name="${key}"]`).disabled = !stellar;
-          root.querySelector(`[data-value-for="${key}"]`).textContent = `${recipe[key]}%`;
-        }
-        const help = root.querySelector('[data-celestial-help]');
-        help.hidden = !stellar && !asteroid;
-        help.textContent = stellar ? "Stars have luminous surfaces and coronas; brown dwarfs have dim cloud decks. The spectral texture controls artwork; the sheet's spectral classification and luminosity remain unchanged. Brown-dwarf colors are illustrative."
-          : "Asteroids and captured moonlets have irregular rocky silhouettes. For an asteroid belt, this rock is repeated with varied placement and size around its scene orbit.";
-        root.querySelector('[data-gas-options]').hidden = !gas;
-        root.querySelector('[data-solid-help]').hidden = gas || stellar || asteroid || envelope;
-        const mineralSurface = ["desert", "barren"].includes(recipe.style);
-        root.querySelector('[data-mineral-options]').hidden = !mineralSurface;
-        root.querySelector('[name="mineralVariation"]').disabled = !mineralSurface;
-        root.querySelector('[data-value-for="mineralVariation"]').textContent = `${recipe.mineralVariation}`;
-        root.querySelector('[data-hot-glow]').hidden = !hot;
-        root.querySelector('[data-hot-help]').hidden = !hot;
-        root.querySelector('[data-ice-help]').hidden = !gas || !isIceGiantTexture(recipe.texture);
-        root.querySelector('[name="hotGlow"]').disabled = !hot;
-        root.querySelector('[data-value-for="hotGlow"]').textContent = `${recipe.hotGlow}%`;
-        root.querySelector('[name="gasCloudRelief"]').disabled = !gas;
-        root.querySelector('[data-value-for="gasCloudRelief"]').textContent = `${recipe.gasCloudRelief}%`;
-        const count = root.querySelector('[name="gasColorCount"]');
-        count.disabled = !recipe.customColors || !gas;
-        if (gas) count.value = recipe.gasColors.length;
-        for (let i = 0; i < 8; i++) {
-          const input = root.querySelector(`[name="gasColor-${i}"]`);
-          input.disabled = !gas || !recipe.customColors || i >= recipe.gasColors.length;
-          input.parentElement.hidden = !gas || i >= recipe.gasColors.length;
-          if (gas && i < recipe.gasColors.length) input.value = recipe.gasColors[i];
-        }
-        for (const key of Object.keys(PLANET_COLOR_LABELS)) {
-          const input = root.querySelector(`[name="color-${key}"]`);
-          input.disabled = !recipe.customColors;
-          input.value = recipe.colors[key];
-          input.parentElement.hidden = ["rock", "mineral"].includes(key) ? !mineralSurface
-            : gas ? key !== "cloud" : (stellar || asteroid || envelope) && !["surfaceLow", "surfaceHigh", "cloud"].includes(key);
-        }
-        for (const key of ["water", "mountains", "rivers", "riverBasins", "cities", "clouds"]) {
-          root.querySelector(`[data-value-for="${key}"]`).textContent = `${recipe[key]}%`;
-          root.querySelector(`[name="${key}"]`).disabled = gas || stellar || asteroid || envelope || (key === "rivers" && (!recipe.water || recipe.water === 100)) || (key === "riverBasins" && (!["terrestrial", "ocean"].includes(recipe.style) || !recipe.rivers || !recipe.water || recipe.water === 100));
-        }
-        root.querySelector('[data-value-for="ringDensity"]').textContent = `${recipe.ringDensity}%`;
-        root.querySelector('[name="rings"]').disabled = stellar || asteroid;
-        root.querySelector('[name="rings"]').checked = recipe.rings;
-        for (const key of ["ringStyle", "ringDensity", "ringColor"]) root.querySelector(`[name="${key}"]`).disabled = !recipe.rings;
-        for (const view of ["portrait", "scene"]) root.querySelector(`[data-planet-preview="${view}"]`).replaceChildren(planetCanvas(recipe, 256, { view }));
-      };
-      populateChoices(initial);
-      root.querySelectorAll('input, select:not([name="style"]):not([name="texture"]):not([name="palette"]):not([name="resolution"])').forEach(input => input.addEventListener("change", preview));
-      root.querySelector('[name="texture"]').addEventListener("change", event => {
-        const style = root.querySelector('[name="style"]').value;
-        if (style === "ice" && event.currentTarget.value === "fractured"
-          && Number(root.querySelector('[name="fissureDensity"]').value) === 0) root.querySelector('[name="fissureDensity"]').value = 70;
-        if (["barren", "ice"].includes(style) && ["cratered", "frozen"].includes(event.currentTarget.value)
-          && Number(root.querySelector('[name="craterDensity"]').value) === 0) root.querySelector('[name="craterDensity"]').value = 50;
-        if (style === "terrestrial" && event.currentTarget.value === "seasonal") root.querySelector('[name="iceCoverage"]').value = 48;
-        if (style === "star") {
-          const defaults = normalizePlanetRecipe({ style, texture: event.currentTarget.value });
-          for (const key of ["stellarDetail", "stellarFlares", "stellarGlow"]) root.querySelector(`[name="${key}"]`).value = defaults[key];
-        }
-        if (style === "asteroid" && !root.querySelector('[name="customColors"]').checked) root.querySelector('[name="palette"]').value = { silicate: "stone", carbonaceous: "carbon", metallic: "metal", icy: "frost" }[event.currentTarget.value];
-        if (["primordial", "greenhouse"].includes(style)) {
-          const defaults = normalizePlanetRecipe({ style, texture: event.currentTarget.value });
-          if (!root.querySelector('[name="customColors"]').checked) {
-            root.querySelector('[name="palette"]').value = defaults.palette;
-            root.querySelector('[name="atmosphereColor"]').value = defaults.atmosphereColor;
-          }
-          if (style === "primordial") root.querySelector('[name="water"]').value = defaults.water;
-          if (style === "greenhouse") root.querySelector('[name="envelopeStorms"]').value = defaults.envelopeStorms;
-        }
-        if (isIceGiantTexture(event.currentTarget.value) && !root.querySelector('[name="customColors"]').checked) {
-          const paletteInput = root.querySelector('[name="palette"]');
-          if (paletteInput.value !== "seeded" && !PLANET_PALETTES.gas[paletteInput.value]?.ice) paletteInput.value = event.currentTarget.value === "ice-hazy" ? "uranus" : "neptune";
-        }
-        if (event.currentTarget.value === "hot" && !root.querySelector('[name="customColors"]').checked) {
-          const paletteInput = root.querySelector('[name="palette"]');
-          if (paletteInput.value !== "seeded" && !PLANET_PALETTES.gas[paletteInput.value]?.hot) paletteInput.value = "ember";
-        }
-        preview();
-      });
-      root.querySelector('[name="palette"]').addEventListener("change", () => {
-        root.querySelector('[name="customColors"]').checked = false;
-        const defaults = normalizePlanetRecipe({ style: root.querySelector('[name="style"]').value, palette: root.querySelector('[name="palette"]').value, seed: root.querySelector('[name="seed"]').value }, body);
-        root.querySelector('[name="atmosphereColor"]').value = defaults.atmosphereColor;
-        root.querySelector('[name="mineralVariation"]').value = defaults.mineralVariation;
-        preview();
-      });
-      root.querySelector('[name="style"]').addEventListener("change", event => {
-        const defaults = normalizePlanetRecipe({ style: event.currentTarget.value, seed: root.querySelector('[name="seed"]').value }, body);
-        populateChoices(defaults);
-        root.querySelector('[name="customColors"]').checked = false;
-        for (const key of ["atmosphereGlow", "atmosphereColor"]) root.querySelector(`[name="${key}"]`).value = defaults[key];
-        for (const key of ["stellarDetail", "stellarFlares", "stellarGlow", "lensFlare"]) root.querySelector(`[name="${key}"]`).value = defaults[key];
-        for (const key of ["water", "mountains", "biomeDetail", "desertDetail", "volcanicDetail", "lavaGlow", "lavaBasins", "superVolcanoes", "toxicClouds", "oceanShading", "gasCloudRelief", "envelopeRelief", "envelopeStorms", "mountainShadows", "crustPlates", "mineralVariation", "craterDensity", "fissureDensity", "canyons", "impactBasins", "shieldVolcanoes", "lavaBeds", "giantImpactBasin", "rivers", "riverBasins", "cities", "cityStyle", "citySize", "clouds", "iceCoverage", "cloudStyle", "cloudThickness", "cloudRelief", "storminess", "hurricanes"]) root.querySelector(`[name="${key}"]`).value = defaults[key];
-        preview();
-      });
-      root.querySelector("[data-new-seed]").addEventListener("click", () => {
-        root.querySelector('[name="seed"]').value = foundry.utils.randomID(12);
-        preview();
-      });
-      preview();
-    },
-    buttons: [
-      { action: "apply", label: "Apply Artwork", icon: "fas fa-check", default: true,
-        callback: (_event, _button, dialog) => { result = read(dialog.element); } },
-      { action: "cancel", label: "Cancel" },
-    ],
-  });
-  if (!result) return null;
-  ui.notifications.info(`STA2e Toolkit: Rendering ${result.resolution / 1024}K information and scene views for ${body.name || body.role || "body"}…`);
-  return saveProceduralPlanetImage(body, actorId, result);
-}
+// The Procedural Body dialog (promptProceduralPlanet) is retired: the star
+// system sheet's palette buttons open Planet Studio (planet-studio-app.js) on
+// the body, which saves through saveProceduralPlanetImage above.

@@ -51,6 +51,9 @@ import {
   complicationsIgnored,
 } from "../npc-roller.js";
 import { addAssistPending, clearAssistPending } from "../assist-pending.js";
+import { getSquadAttack, squadBonusFor, squadExtraHitCandidates, squadKindOf, squadDefeatCandidates } from "../squad.js";
+import { playSquadVolley } from "../squad-volley.js";
+import { squadBonusLabel, squadExtraHitCost } from "../squad-data.js";
 import { playGroundPhaserCone } from "../ground-phaser-vfx.js";
 import { fireGroundEnergyVFX } from "../ground-energy-vfx.js";
 import { isDestructible, getDestructibleConfig, destructibleDifficulty, requestObjectOperation } from "../destructible-objects.js";
@@ -480,6 +483,29 @@ function traitDamageCreditHtml(labels = []) {
       margin-top:3px;letter-spacing:0.04em;">
       Traits: ${parts}
     </div>`;
+}
+
+/**
+ * The ship actor a roll card was made for: the token's own actor first, the
+ * world actor only as a fallback. An unlinked (wildcard) ship marked NPC on its
+ * token's sheet carries `isNpcShip` in its actor delta only, so reading the
+ * world actor by id saw a player ship and the card generated (and the damage
+ * card later spent) Momentum instead of Threat. The token may sit on a scene
+ * the confirming client is not viewing, so every scene is searched.
+ */
+function _rollCardShipActor(actorId, tokenId) {
+  // Only a token of this same actor counts — a card's tokenId is not always the
+  // ship's (sheet rolls carry the character as actorId).
+  const ofActor = a => (a && (!actorId || a.id === actorId)) ? a : null;
+  if (tokenId) {
+    const live = ofActor(canvas?.tokens?.get(tokenId)?.actor);
+    if (live) return live;
+    for (const scene of game.scenes ?? []) {
+      const actor = ofActor(scene.tokens?.get(tokenId)?.actor);
+      if (actor) return actor;
+    }
+  }
+  return game.actors.get(actorId) ?? null;
 }
 
 /**
@@ -2339,8 +2365,58 @@ export class CombatHUD {
     return 0; // standard arrays
   }
 
-  _weaponTotalDamage(weapon, actor) {
-    return this._weaponDamageBreakdown(weapon, actor).total;
+  /**
+   * Fold a squad attack's Severity bonus (ground: +1 per two NPCs, squad.js)
+   * into a groundTalentSeverityBonus result, so the damage card lists it with
+   * the talents and every ground path adds it the same way.
+   * @param {{total: number, reasons: string[]}} sev
+   * @param {object|null} squad  weaponContext.squad or getSquadAttack()
+   */
+  static _squadHitPickerHtml(targetTokenId, { excludeIds = [], area = false, poolLabel = "Momentum" } = {}) {
+    const tok = canvas.tokens?.get(targetTokenId);
+    const members = tok ? squadExtraHitCandidates(tok, excludeIds) : [];
+    if (!members.length) return "";
+    const cost = squadExtraHitCost(area);
+    const ship = squadKindOf(tok.actor) === "ship";
+    return `
+      <div class="sta2e-squad-hits" style="margin-bottom:5px;padding:5px 6px;
+        border:1px solid ${LC.borderDim};border-radius:2px;background:rgba(255,153,0,0.05);">
+        <div style="font-size:9px;color:${LC.primary};font-family:${LC.font};
+          text-transform:uppercase;letter-spacing:0.06em;margin-bottom:4px;font-weight:700;">
+          ${ship ? "Squadron" : "Squad"} — hit more members
+        </div>
+        ${members.map(m => `
+          <label style="display:flex;align-items:center;gap:6px;margin:3px 0;
+            font-size:10px;color:${LC.text};font-family:${LC.font};cursor:pointer;">
+            <input class="sta2e-squad-hit" type="checkbox" value="${m.id}" data-cost="${cost}"
+              style="cursor:pointer;accent-color:${LC.primary};"/>
+            ${m.name}
+          </label>`).join("")}
+        <div style="font-size:9px;color:${LC.textDim};font-family:${LC.font};margin-top:4px;">
+          Cost: ${cost} ${poolLabel} per member${area ? " (Area)" : ""}. ${ship ? "Each takes the same damage." : "Each suffers the same injury and is Defeated."}
+        </div>
+      </div>`;
+  }
+
+  /** Ticked squad members on a damage row, less any the Area list already hits. */
+  static _squadHitIds(controls, areaIds = []) {
+    const area = new Set(areaIds);
+    return Array.from(controls?.querySelectorAll(".sta2e-squad-hit:checked") ?? [])
+      .map(inp => inp.value).filter(id => id && !area.has(id));
+  }
+
+  static _withSquadSeverity(sev, squad) {
+    const bonus = squadBonusFor(squad, "ground");
+    if (!bonus) return sev;
+    return {
+      ...sev,
+      total: (Number(sev?.total) || 0) + bonus,
+      reasons: [...(sev?.reasons ?? []), squadBonusLabel("ground", bonus)],
+    };
+  }
+
+  _weaponTotalDamage(weapon, actor, opts = {}) {
+    return this._weaponDamageBreakdown(weapon, actor, opts).total;
   }
 
   /**
@@ -2358,8 +2434,13 @@ export class CombatHUD {
     return Math.max(0, size - 1);
   }
 
-  /** Returns { total, breakdown } for the chat card. */
-  _weaponDamageBreakdown(weapon, actor) {
+  /**
+   * Returns { total, breakdown } for the chat card.
+   * `squad` is a squad attack (squad.js, carried on weaponContext.squad): a
+   * squadron of separate ship tokens adds its bonus in place of the
+   * single-actor Squadron trait's, so the two never stack.
+   */
+  _weaponDamageBreakdown(weapon, actor, { squad = null } = {}) {
     if (weapon.type !== "starshipweapon2e") {
       return { total: weapon.system?.damage ?? 0, breakdown: null };
     }
@@ -2375,7 +2456,8 @@ export class CombatHUD {
     const scale       = actor.system?.scale ?? 0;
     const wr          = actor.system?.systems?.weapons?.value ?? 0;
     const ratingBonus = this._weaponRatingBonus(wr);
-    const squadBonus  = this._squadronDamageBonus(actor);
+    const groupBonus  = squadBonusFor(squad, "ship");
+    const squadBonus  = groupBonus || this._squadronDamageBonus(actor);
     const typeBonus   = this._weaponTypeBonus(weapon);
 
     if (kind === "torpedo") {
@@ -4461,7 +4543,7 @@ export class CombatHUD {
     try {
       const animSalvoMode = payload.salvoMode ?? (payload.spread ? "spread" : "area");
       const repeatCount = getStarshipDamageAnimationRepeatCount(payload.finalDamage);
-      await fireWeapon(config, true, attackerToken, [targetToken], {
+      const fireLeader = () => fireWeapon(config, true, attackerToken, [targetToken], {
         spreadDeclared: animSalvoMode === "spread",
         salvoMode: animSalvoMode,
         repeatCount,
@@ -4472,6 +4554,21 @@ export class CombatHUD {
         finalDamage: payload.finalDamage ?? 0,
         pointDefense: payload.pointDefenseActive ? { active: true, defenderWon: false } : null,
       });
+      // A squadron's other ships fire first; the leader's shot carries the impact.
+      if (payload.squadMemberTokenIds?.length > 1 && !payload._isAreaSecondary && !payload._isDevastating) {
+        await playSquadVolley({
+          memberTokenIds: payload.squadMemberTokenIds,
+          leader: attackerToken,
+          targets: [targetToken],
+          isHit: true,
+          weaponName: weapon?.name ?? payload.weaponName,
+          weaponType: "starshipweapon2e",
+          fireOpts: { salvoMode: animSalvoMode, spreadDeclared: animSalvoMode === "spread" },
+          fireLeader,
+        });
+      } else {
+        await fireLeader();
+      }
     } catch(e) {
       console.warn("STA2e Toolkit | Ship weapon animation failed:", e);
     }
@@ -4489,7 +4586,24 @@ export class CombatHUD {
     const weapon = CombatHUD._weaponFromPayload(attackerToken, payload, "characterweapon2e");
     const config = weapon ? getWeaponConfig(weapon) : null;
     if (!config) return;
-    try { await fireWeapon(config, true, attackerToken, [targetToken], {weapon, useStun:payload.useStun}); }
+    const fireLeader = () => fireWeapon(config, true, attackerToken, [targetToken], {weapon, useStun:payload.useStun});
+    try {
+      // A squad's other members fire first; the leader's shot lands last.
+      if (payload.squadMemberTokenIds?.length > 1) {
+        await playSquadVolley({
+          memberTokenIds: payload.squadMemberTokenIds,
+          leader: attackerToken,
+          targets: [targetToken],
+          isHit: true,
+          weaponName: weapon.name,
+          weaponType: "characterweapon2e",
+          fireOpts: { useStun: payload.useStun },
+          fireLeader,
+        });
+      } else {
+        await fireLeader();
+      }
+    }
     catch(e) { console.warn("STA2e Toolkit | Ground weapon animation failed:", e); }
     // A worn personal forcefield flares where the shot lands. Not for a hypospray.
     if (config.type !== "hypospray") playPersonalShieldHits(attackerToken, [targetToken]);
@@ -4541,12 +4655,14 @@ export class CombatHUD {
    * Same return shape as always: {total, boughtOff, unresolved, penalty,
    * threatSpent, malfunction}.
    */
-  static async _resolveComplicationDamagePenalty({ complications = 0, attackerIsNpc = false, attackerName = "Attacker", weapon = null, attackerActor = null } = {}) {
+  static async _resolveComplicationDamagePenalty({ complications = 0, attackerIsNpc = false, attackerName = "Attacker", weapon = null, attackerActor = null, squad = null } = {}) {
     const total = Math.max(0, Number(complications) || 0);
     if (total <= 0) return { total: 0, boughtOff: 0, unresolved: 0, penalty: 0, threatSpent: 0 };
     return requestComplicationResolution({
       total, attackerIsNpc, attackerName, weapon,
       actor: attackerActor ?? weapon?.parent ?? null,
+      // A squad attack may Defeat a member to cancel a complication.
+      squadMembers: squadDefeatCandidates(squad),
     });
   }
 
@@ -4656,9 +4772,14 @@ export class CombatHUD {
       // Applied Force / Steady Hands. `_pendingAimUsed` was snapshotted when the
       // attack was declared, because firing clears the aim toggle.
       const isMeleeWeapon  = weapon.system?.range === "melee";
-      const talentSeverity = groundTalentSeverityBonus(actor, weapon, {
-        isMelee: isMeleeWeapon, aimUsed: !!this._pendingAimUsed,
-      });
+      // A misfire is the grenade going off wrong, not the squad attacking.
+      const squadAtk = misfire ? null : getSquadAttack(token, { weapon, targets });
+      const talentSeverity = CombatHUD._withSquadSeverity(
+        groundTalentSeverityBonus(actor, weapon, {
+          isMelee: isMeleeWeapon, aimUsed: !!this._pendingAimUsed,
+        }),
+        squadAtk,
+      );
       const severity   = getGroundWeaponSeverity(weapon) + talentSeverity.total;
       // Charge quality declared before the roll (Prepare → Area / Intense / Piercing)
       const chg        = CombatHUD._groundChargeEffects(weapon, this._pendingChargeQuality, actor);
@@ -4693,6 +4814,7 @@ export class CombatHUD {
           protectionIgnored: chg.piercing ? baseProtection : 0,
           attackerTokenId: token?.id ?? null,
           attackerActorId: actor?.id ?? null,
+          squadMemberTokenIds: squadAtk?.memberTokenIds ?? null,
           tokenId:       t.id,
           actorId:       tActor?.id,
           name:          t.name,
@@ -4754,7 +4876,13 @@ export class CombatHUD {
 
       if (!isHit) {
         setTimeout(async () => {
-          try { await fireWeapon(config, false, token, targets, {weapon, useStun}); }
+          try {
+            await playSquadVolley({
+              memberTokenIds: squadAtk?.memberTokenIds, leader: token, targets, isHit: false,
+              weaponName: weapon.name, weaponType: "characterweapon2e", fireOpts: { useStun },
+              fireLeader: () => fireWeapon(config, false, token, targets, {weapon, useStun}),
+            });
+          }
           catch(e) { console.warn("STA2e Toolkit | Ground weapon animation failed:", e); }
         }, 300);
       }
@@ -4773,10 +4901,14 @@ export class CombatHUD {
 
     // ── Ship combat path — delegate to static method ───────────────────────
     const shipModeInfo = CombatHUD._shipAreaSpreadModeInfo(weapon);
+    const _shipTargets = this._pendingExplicitTargetTokenId
+      ? [canvas.tokens?.get(this._pendingExplicitTargetTokenId)].filter(Boolean)
+      : Array.from(game.user.targets);
     await CombatHUD.resolveShipAttack(token, weapon, isHit, {
       overrideTargets: this._pendingExplicitTargetTokenId
         ? [canvas.tokens?.get(this._pendingExplicitTargetTokenId)].filter(Boolean)
         : null,
+      squad: getSquadAttack(token, { weapon, targets: _shipTargets }),
       salvoMode:          shipModeInfo.needsMode ? (this._pendingSalvoMode ?? "area") : null,
       defenderSuccesses:  this._defenderSuccesses,
       opposedDefenseType: this._opposedDefenseType,
@@ -4810,7 +4942,7 @@ export class CombatHUD {
    *   would never reach the spend panel. Set true to seed it here instead. Roll-driven callers
    *   must leave this false — their tracker is already seeded at roll-confirm time.
    */
-  static async resolveShipAttack(token, weapon, isHit, { salvoMode: _salvoMode = "area", spreadDeclared = false, rapidFireBonus = 0, calibrateWeaponsBonus = 0, chiefTacticalOfficerAvailable = false, piercingSalvoAvailable = false, defenderSuccesses = null, opposedDifficulty = null, opposedDefenseType = null, pointDefenseActive = false, pointDefensePenalty = 0, attackerSuccesses = null, overrideTargets = null, floatingMomentum = 0, intenseTalentBonus = 0, opposedDefenderBonus = 0, opposedPoolAward = null, trackerMessageId = null, momentumPool = null, complications = 0, opposedMomentumAwarded = false, defenderOpposedRewardAwarded = false, seedWeaponVersatile = false } = {}) {
+  static async resolveShipAttack(token, weapon, isHit, { salvoMode: _salvoMode = "area", spreadDeclared = false, rapidFireBonus = 0, calibrateWeaponsBonus = 0, chiefTacticalOfficerAvailable = false, piercingSalvoAvailable = false, defenderSuccesses = null, opposedDifficulty = null, opposedDefenseType = null, pointDefenseActive = false, pointDefensePenalty = 0, attackerSuccesses = null, overrideTargets = null, floatingMomentum = 0, intenseTalentBonus = 0, opposedDefenderBonus = 0, opposedPoolAward = null, trackerMessageId = null, momentumPool = null, complications = 0, opposedMomentumAwarded = false, defenderOpposedRewardAwarded = false, seedWeaponVersatile = false, squad = null } = {}) {
     token = CombatHUD._resolveShipWeaponSourceToken({
       shipActorId: weapon?.parent?.id ?? token?.actor?.id ?? token?.document?.actorId ?? null,
     }, token);
@@ -4898,6 +5030,7 @@ export class CombatHUD {
           attackerName: token?.name ?? actor?.name ?? "Attacker",
           weapon,
           attackerActor: actor,
+          squad,
         })
       : { total: 0, boughtOff: 0, unresolved: 0, penalty: 0, threatSpent: 0 };
     const areaAvailable = areaSpreadMode.needsMode;
@@ -4952,8 +5085,8 @@ export class CombatHUD {
 
     const targetData = targets.map(t => {
       const tActor      = t.actor;
-      const { total }   = hud ? hud._weaponDamageBreakdown(weapon, actor)
-                              : { total: weapon.system?.damage ?? 0 };
+      const { total }   = hud ? hud._weaponDamageBreakdown(weapon, actor, { squad })
+                              : { total: (weapon.system?.damage ?? 0) + squadBonusFor(squad, "ship") };
       const scanState = scanStatesByTargetId.get(t.id) ?? null;
       const scanBonus = isHit && scanState && ["damage", "both"].includes(scanState.effect)
         ? scanState.damageBonus
@@ -5037,6 +5170,7 @@ export class CombatHUD {
         weaponImg:      weapon.img ?? null,
         weaponId:       weapon.id ?? null,
         weaponName:     weapon.name,
+        squadMemberTokenIds: squad?.memberTokenIds ?? null,
         rangeStatus:    rangeStatus ? {
           known:       rangeStatus.known,
           within:      rangeStatus.within,
@@ -5119,11 +5253,16 @@ export class CombatHUD {
 
     if (!isHit) {
       setTimeout(async () => {
-        await CombatHUD._enqueueShipAttackAnimation(() => fireWeapon(config, false, token, targets, {
-          spreadDeclared,
-          salvoMode,
-          weapon,
-          pointDefense: pointDefenseActive ? { active: true, defenderWon: true } : null,
+        await CombatHUD._enqueueShipAttackAnimation(() => playSquadVolley({
+          memberTokenIds: squad?.memberTokenIds, leader: token, targets, isHit: false,
+          weaponName: weapon?.name, weaponType: "starshipweapon2e",
+          fireOpts: { spreadDeclared, salvoMode },
+          fireLeader: () => fireWeapon(config, false, token, targets, {
+            spreadDeclared,
+            salvoMode,
+            weapon,
+            pointDefense: pointDefenseActive ? { active: true, defenderWon: true } : null,
+          }),
         }));
       }, 500);
     }
@@ -11673,6 +11812,12 @@ export class CombatHUD {
           </div>
           ${areaTargetHtml}
         </div>` : "";
+      // Attacking a squadron: carry the hit on to more of its ships.
+      const squadHitHtml = CombatHUD._squadHitPickerHtml(t.tokenId, {
+        excludeIds: [...targetData.map(x => x.tokenId), t.attackerTokenId],
+        area: !!areaAvailable,
+        poolLabel: t.attackerIsNpc ? "Threat" : "Momentum",
+      });
       const traitDamageHtml = damageTraitControlsHtml(damageTraitSuggestions({
         mode: "starship",
         weapon,
@@ -11701,10 +11846,13 @@ export class CombatHUD {
         area:               t.area ?? false,
         areaAvailable,
         areaSecondaryTokenIds: [],
+        squadExtraTokenIds: [],
+        squadHitCostEach:   squadExtraHitCost(!!areaAvailable),
         salvoMode:          t.salvoMode ?? null,
         attackerTokenId:    t.attackerTokenId ?? null,
         attackerActorId:    t.attackerActorId ?? null,
         attackerIsNpc:      t.attackerIsNpc ?? false,
+        squadMemberTokenIds: t.squadMemberTokenIds ?? null,
         weaponImg:          weapon?.img ?? null,
         weaponId:           weapon?.id ?? null,
         weaponName:         weapon?.name ?? null,
@@ -11774,6 +11922,7 @@ export class CombatHUD {
 
           <div class="sta2e-damage-controls" style="margin-top:5px;">
             ${qualityControlsHtml}
+            ${squadHitHtml}
             ${traitDamageHtml}
             <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px;">
               <!-- Paid bonus damage — driven by the spend panel's slider, not typed. -->
@@ -15486,25 +15635,44 @@ export class CombatHUD {
     await CombatHUD._applyAreaSecondaryTargets(payload);
   }
 
+  /**
+   * After a ship hit: the Area spill, then any squadron ships the hit was
+   * carried on to. Both are skipped by Devastating follow-ups and by the
+   * secondaries themselves (`_isAreaSecondary`).
+   */
   static async _applyAreaSecondaryTargets(payload) {
+    await CombatHUD._applyAreaSpill(payload);
+    await CombatHUD._applySquadExtraHits(payload, "ship");
+  }
+
+  static async _applyAreaSpill(payload) {
     if (payload._isDevastating || payload._isAreaSecondary || !payload.area) return;
     const selectedIds = Array.from(new Set(
       (Array.isArray(payload.areaSecondaryTokenIds) ? payload.areaSecondaryTokenIds : [])
         .filter(Boolean)
     ));
     if (!selectedIds.length || (Number(payload.finalDamage) || 0) <= 0) return;
-
-    const attackerIsNpc = payload.attackerIsNpc ?? false;
-    const costPool = payload.momentumPool ?? (attackerIsNpc ? "threat" : "momentum");
-    const costPoolLabel = costPool === "threat" ? "Threat" : costPool === "alliedNpcMomentum" ? "Allied Momentum" : "Momentum";
     // The spend panel shows the Area cost live as ships are ticked and charges
     // it in the capture-phase handler before this runs, so normally there is
     // nothing left to bill. Only paths without a panel land here owing money.
     const prepaid = Math.max(0, Number(payload.areaSecondaryPrepaid ?? 0) || 0);
     const totalCost = Math.max(0, selectedIds.length - prepaid);
+    if (!await CombatHUD._chargeSecondaryHits(payload, totalCost, "Area attack", "Secondary targets were NOT damaged.")) return;
+    await CombatHUD._spillShipDamage(payload, selectedIds);
+  }
 
-    // Fund from the same buckets the spend panel uses: tracker float -> tracker
-    // bonus (incl. manually entered "other sources") -> world pool.
+  /**
+   * Pay for secondary hits from the same buckets the spend panel uses:
+   * tracker float → tracker bonus (incl. manually entered "other sources") →
+   * world pool. Float and bonus are tracker-only (overflow that never banked
+   * into the pool), so spending them decrements just the tracker.
+   * @returns {Promise<boolean>} false (and a warning) when it cannot be paid
+   */
+  static async _chargeSecondaryHits(payload, totalCost, what, failNote) {
+    if (totalCost <= 0) return true;
+    const attackerIsNpc = payload.attackerIsNpc ?? false;
+    const costPool = payload.momentumPool ?? (attackerIsNpc ? "threat" : "momentum");
+    const costPoolLabel = costPool === "threat" ? "Threat" : costPool === "alliedNpcMomentum" ? "Allied Momentum" : "Momentum";
     const tracker = readTrackerState(payload.trackerMessageId ?? null, payload.attackerActorId ?? null);
     const poolAvail = readPool(costPool);
     let remaining = totalCost;
@@ -15513,22 +15681,23 @@ export class CombatHUD {
     const poolUsed  = Math.min(poolAvail, remaining);     remaining -= poolUsed;
 
     if (remaining > 0) {
-      ui.notifications.warn(`STA2e Toolkit: Not enough ${costPoolLabel} for Area attack (need ${totalCost}; have float ${tracker.float} + bonus ${tracker.bonus} + pool ${poolAvail}). Secondary targets were NOT damaged.`);
-      return;
+      ui.notifications.warn(`STA2e Toolkit: Not enough ${costPoolLabel} for ${what} (need ${totalCost}; have float ${tracker.float} + bonus ${tracker.bonus} + pool ${poolAvail}). ${failNote}`);
+      return false;
     }
-
-    // Float and bonus are tracker-only (overflow that never banked into the
-    // pool), so spending them decrements just the tracker; only the pool draw
-    // touches the world pool.
     if (tracker.messageId && (floatUsed > 0 || bonusUsed > 0)) {
       try {
         const mod = await import("../momentum-tracker.js");
         await mod.decrementTracker(tracker.messageId, { float: floatUsed, bonus: bonusUsed });
-      } catch (err) { console.error("STA2e Toolkit | decrementTracker (area) error:", err); }
+      } catch (err) { console.error(`STA2e Toolkit | decrementTracker (${what}) error:`, err); }
     }
     if (poolUsed > 0) await writePool(costPool, poolAvail - poolUsed);
+    return true;
+  }
 
-    for (const tId of selectedIds) {
+  /** The same ship damage on each of these tokens, as a secondary (no spill, no Devastating). */
+  static async _spillShipDamage(payload, ids) {
+    const attackerIsNpc = payload.attackerIsNpc ?? false;
+    for (const tId of ids) {
       const tToken = canvas.tokens?.get(tId);
       if (!tToken) continue;
       await CombatHUD.applyDamage({
@@ -15544,6 +15713,7 @@ export class CombatHUD {
         areaAvailable:  false,
         spread:         false,
         areaSecondaryTokenIds: [],
+        squadExtraTokenIds: [],
         attackerTokenId: payload.attackerTokenId ?? null,
         attackerActorId: payload.attackerActorId ?? null,
         attackerIsNpc,
@@ -15557,16 +15727,25 @@ export class CombatHUD {
   }
 
   /**
-   * Ground twin of `_applyAreaSecondaryTargets`: spill an Area attack onto the
-   * characters ticked on the primary target's injury card, 1 Momentum/Threat
-   * each, funded from the same buckets (tracker float → tracker bonus → pool).
+   * Ground twin of `_applyAreaSecondaryTargets`: the Area spill onto the
+   * characters ticked on the primary target's injury card, then any squad
+   * members the hit was carried on to.
+   */
+  static async _applyGroundAreaSecondaryTargets(payload) {
+    await CombatHUD._applyGroundAreaSpill(payload);
+    await CombatHUD._applySquadExtraHits(payload, "ground");
+  }
+
+  /**
+   * Spill an Area attack onto the characters ticked on the primary target's
+   * injury card, 1 Momentum/Threat each.
    *
    * Unlike the ship version this does *not* copy a fixed damage number across.
    * Ground damage is Severity − that target's own Protection, so each secondary
    * is recomputed against its own armour and gets its own injury decision card
    * with the avoidance rules its character type is entitled to.
    */
-  static async _applyGroundAreaSecondaryTargets(payload) {
+  static async _applyGroundAreaSpill(payload) {
     if (payload._isAreaSecondary || !payload.area) return;
     const selectedIds = Array.from(new Set(
       (Array.isArray(payload.areaSecondaryTokenIds) ? payload.areaSecondaryTokenIds : [])
@@ -15574,34 +15753,16 @@ export class CombatHUD {
     ));
     const severity = Number(payload.severity) || 0;
     if (!selectedIds.length || severity <= 0) return;
-
-    const attackerIsNpc = payload.attackerIsNpc ?? false;
-    const costPool = payload.momentumPool ?? (attackerIsNpc ? "threat" : "momentum");
-    const costPoolLabel = costPool === "threat" ? "Threat" : costPool === "alliedNpcMomentum" ? "Allied Momentum" : "Momentum";
     const prepaid = Math.max(0, Number(payload.areaSecondaryPrepaid ?? 0) || 0);
     const totalCost = Math.max(0, selectedIds.length - prepaid);
+    if (!await CombatHUD._chargeSecondaryHits(payload, totalCost, "Area attack", "Secondary targets were NOT injured.")) return;
+    await CombatHUD._spillGroundInjury(payload, selectedIds);
+  }
 
-    const tracker = readTrackerState(payload.trackerMessageId ?? null, payload.attackerActorId ?? null);
-    const poolAvail = readPool(costPool);
-    let remaining = totalCost;
-    const floatUsed = Math.min(tracker.float, remaining); remaining -= floatUsed;
-    const bonusUsed = Math.min(tracker.bonus, remaining); remaining -= bonusUsed;
-    const poolUsed  = Math.min(poolAvail, remaining);     remaining -= poolUsed;
-
-    if (remaining > 0) {
-      ui.notifications.warn(`STA2e Toolkit: Not enough ${costPoolLabel} for Area attack (need ${totalCost}; have float ${tracker.float} + bonus ${tracker.bonus} + pool ${poolAvail}). Secondary targets were NOT injured.`);
-      return;
-    }
-
-    if (tracker.messageId && (floatUsed > 0 || bonusUsed > 0)) {
-      try {
-        const mod = await import("../momentum-tracker.js");
-        await mod.decrementTracker(tracker.messageId, { float: floatUsed, bonus: bonusUsed });
-      } catch (err) { console.error("STA2e Toolkit | decrementTracker (ground area) error:", err); }
-    }
-    if (poolUsed > 0) await writePool(costPool, poolAvail - poolUsed);
-
-    for (const tId of selectedIds) {
+  /** The same Severity against each of these characters' own Protection, as a secondary. */
+  static async _spillGroundInjury(payload, ids) {
+    const severity = Number(payload.severity) || 0;
+    for (const tId of ids) {
       const tToken = canvas.tokens?.get(tId);
       const tActor = tToken?.actor;
       if (!tActor) continue;
@@ -15631,10 +15792,37 @@ export class CombatHUD {
         area:                  false,
         areaSecondaryTokenIds: [],
         areaSecondaryPrepaid:  0,
+        squadExtraTokenIds:    [],
+        squadExtraPrepaid:     0,
         chiefOfSecurityAvailable: false,
         _isAreaSecondary: true,
       });
     }
+  }
+
+  /**
+   * Attacking a squad: the hit carried on to more of the target's squad, at
+   * `squadHitCostEach` (2 Momentum/Threat, 1 with Area) per member. Ground
+   * members suffer the same injury (a minor NPC is Defeated by it); ships take
+   * the same damage. Members the Area spill already hit are skipped.
+   */
+  static async _applySquadExtraHits(payload, scope) {
+    if (payload._isDevastating || payload._isAreaSecondary) return;
+    const area = payload.area ? new Set(payload.areaSecondaryTokenIds ?? []) : new Set();
+    const ids = Array.from(new Set(
+      (Array.isArray(payload.squadExtraTokenIds) ? payload.squadExtraTokenIds : [])
+        .filter(id => id && id !== payload.tokenId && !area.has(id))
+    ));
+    if (!ids.length) return;
+    const amount = scope === "ship" ? Number(payload.finalDamage) : Number(payload.severity);
+    if (!((amount || 0) > 0)) return;
+    const each = Math.max(1, Number(payload.squadHitCostEach) || squadExtraHitCost(false));
+    const prepaid = Math.max(0, Number(payload.squadExtraPrepaid ?? 0) || 0);
+    const totalCost = Math.max(0, ids.length * each - prepaid);
+    const what = scope === "ship" ? "the squadron hits" : "the squad hits";
+    if (!await CombatHUD._chargeSecondaryHits(payload, totalCost, what, "No more members were hit.")) return;
+    if (scope === "ship") await CombatHUD._spillShipDamage(payload, ids);
+    else await CombatHUD._spillGroundInjury(payload, ids);
   }
 
   static async _spendCounterattackCost({ actor = null, token = null, isNpc = false, cost = 2 } = {}) {
@@ -16265,8 +16453,13 @@ export class CombatHUD {
           // ids are written in by the ground-controls handler on apply.
           area:                  areaActive && rowIdx === 0,
           areaSecondaryTokenIds: [],
+          // Attacking a squad: more members hit, read from the row on apply.
+          squadExtraTokenIds:    [],
+          squadHitCostEach:      squadExtraHitCost(areaActive),
           piercingApplied:       !!t.piercingApplied,
           attackerIsNpc:         CombatHUD.isGroundNpcActor(areaAttackerActor),
+          // Squad attack: the members that fire with the leader (squad-volley.js)
+          squadMemberTokenIds:   t.squadMemberTokenIds ?? null,
         };
       const encodedPayload = encodeURIComponent(JSON.stringify(basePayloadObj));
       const encodedBase    = encodedPayload;
@@ -16357,6 +16550,9 @@ export class CombatHUD {
           <div class="sta2e-ground-controls">
             ${traitDamageHtml}
             ${areaPickerHtml}
+            ${CombatHUD._squadHitPickerHtml(t.tokenId, {
+              excludeIds: [...directTargetIds, t.attackerTokenId], area: areaActive, poolLabel: areaCostLabel,
+            })}
             <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px;flex-wrap:wrap;">
               <label style="font-size:9px;color:${LC.textDim};white-space:nowrap;
                 text-transform:uppercase;letter-spacing:0.1em;font-family:${LC.font};">
@@ -20005,7 +20201,7 @@ function _onRenderChatMessageHTML(message, html) {
         // Area secondary-target checkboxes. The spend panel already watches them
         // for the live cost; these listeners only stop the click reaching the
         // chat message (which would collapse it).
-        const areaBoxes = controls.querySelectorAll(".sta2e-main-area-target");
+        const areaBoxes = controls.querySelectorAll(".sta2e-main-area-target, .sta2e-squad-hit");
         areaBoxes.forEach(cb => {
           cb.addEventListener("mousedown", e => e.stopPropagation());
           cb.addEventListener("click", e => e.stopPropagation());
@@ -20021,12 +20217,15 @@ function _onRenderChatMessageHTML(message, html) {
               payload.areaSecondaryTokenIds = Array.from(
                 controls.querySelectorAll(".sta2e-main-area-target:checked")
               ).map(cb => cb.value);
+              payload.squadExtraTokenIds = CombatHUD._squadHitIds(controls,
+                payload.area ? payload.areaSecondaryTokenIds : []);
               // The spend panel charged the Area cost in its capture-phase
               // handler; record what it covered so we don't double-bill.
               if (applyBtn.dataset.spendResult) {
                 try {
                   const spendResult = JSON.parse(decodeURIComponent(applyBtn.dataset.spendResult));
                   payload.areaSecondaryPrepaid = Math.max(0, Number(spendResult.areaSecondaryCost ?? 0) || 0);
+                  payload.squadExtraPrepaid = Math.max(0, Number(spendResult.squadExtraCost ?? 0) || 0);
                 } catch { /* leave unpaid — _applyGroundAreaSecondaryTargets will bill it */ }
               }
               // Fire the Area cone before any injury card is raised, so the
@@ -21215,7 +21414,7 @@ function _onRenderChatMessageHTML(message, html) {
           const _defenseSpeciesBonus = _speciesBonusFor(_defenseRollingActor);
           const _defenseIsNpcRoll = groundMode
             ? groundIsNpc
-            : (playerMode ? false : CombatHUD.isNpcShip(game.actors.get(actorId)));
+            : (playerMode ? false : CombatHUD.isNpcShip(_rollCardShipActor(actorId, tokenId)));
           const _defensePool = payload.isAlliedNpc ? _rollEditMomentumPool(payload) : (_defenseIsNpcRoll ? "threat" : "momentum");
           const _defenseTraitBonus = passed
             ? Math.max(0, Number(_defensePool === "threat" ? payload.traitBonusThreat : payload.traitBonusMomentum) || 0)
@@ -21243,7 +21442,7 @@ function _onRenderChatMessageHTML(message, html) {
           }
         }
 
-        const shipActor = game.actors.get(actorId);
+        const shipActor = _rollCardShipActor(actorId, tokenId);
         const tokenObj  = canvas.tokens?.get(tokenId) ?? null;
         const tokenDoc  = tokenObj?.document ?? null;
 
@@ -21483,8 +21682,9 @@ function _onRenderChatMessageHTML(message, html) {
                     isMelee: weapon.system?.range === "melee",
                     aimUsed: !!weaponContext.aimUsed,
                   });
-              const talentSeverityBonus   = _talentSev.total;
-              const talentSeverityReasons = _talentSev.reasons;
+              const _squadSev = CombatHUD._withSquadSeverity(_talentSev, weaponContext.squad ?? null);
+              const talentSeverityBonus   = _squadSev.total;
+              const talentSeverityReasons = _squadSev.reasons;
               const severity  = getGroundWeaponSeverity(weapon) + talentSeverityBonus;
               // Charge quality declared before the roll (Prepare → Area / Intense / Piercing)
               const chg = CombatHUD._groundChargeEffects(weapon, weaponContext.chargeQuality ?? null, charActor);
@@ -21495,6 +21695,7 @@ function _onRenderChatMessageHTML(message, html) {
                     attackerName: tokenObj?.name ?? charActor.name,
                     weapon,
                     attackerActor: charActor,
+                    squad: weaponContext.squad ?? null,
                   })
                 : { total: 0, boughtOff: 0, unresolved: 0, penalty: 0, threatSpent: 0 };
               const effectiveSeverity = Math.max(0, severity - complicationInfo.penalty - chg.severityPenalty);
@@ -21527,6 +21728,7 @@ function _onRenderChatMessageHTML(message, html) {
                   protectionIgnored: chg.piercing ? fullProtection : 0,
                   attackerTokenId: tokenObj?.id ?? null,
                   attackerActorId: charActor?.id ?? null,
+                  squadMemberTokenIds: weaponContext.squad?.memberTokenIds ?? null,
                   tokenId:       t.id,
                   actorId:       tActor?.id,
                   name:          t.name,
@@ -21618,7 +21820,13 @@ function _onRenderChatMessageHTML(message, html) {
               const misfireOffered = isPulseGrenade(weapon) && !passed && totalComplications > 0;
               if (!passed && !misfireOffered) {
                 setTimeout(async () => {
-                  try { await fireWeapon(config, false, tokenObj, targets, {weapon, useStun}); }
+                  try {
+                    await playSquadVolley({
+                      memberTokenIds: weaponContext.squad?.memberTokenIds, leader: tokenObj, targets, isHit: false,
+                      weaponName: weapon.name, weaponType: "characterweapon2e", fireOpts: { useStun },
+                      fireLeader: () => fireWeapon(config, false, tokenObj, targets, {weapon, useStun}),
+                    });
+                  }
                   catch(e) { console.warn("STA2e Toolkit | Ground weapon animation failed:", e); }
                 }, 300);
               }
@@ -21665,6 +21873,7 @@ function _onRenderChatMessageHTML(message, html) {
             const _shipChiefMedicalBonus = chiefMedicalOfficerBonusMomentum(payload, passed);
             const _shipModeInfo = CombatHUD._shipAreaSpreadModeInfo(weapon);
             await CombatHUD.resolveShipAttack(_weaponTokenObj, weapon, passed, {
+              squad: weaponContext.squad ?? null,
               overrideTargets: weaponContext.primaryTargetTokenId
                 ? [canvas.tokens?.get(weaponContext.primaryTargetTokenId)].filter(Boolean)
                 : null,
@@ -22639,6 +22848,7 @@ function _onRenderChatMessageHTML(message, html) {
         area: areaSelected,
         spread: spreadSelected,
         areaSecondaryTokenIds,
+        squadExtraTokenIds: CombatHUD._squadHitIds(controls, areaSecondaryTokenIds),
         salvoMode,
         traitDamageDelta: traitDamage.delta,
         traitDamageLabels: traitDamage.labels,
@@ -22715,7 +22925,7 @@ function _onRenderChatMessageHTML(message, html) {
       sync();
     });
 
-    html.querySelectorAll(".sta2e-main-area-target").forEach(input => {
+    html.querySelectorAll(".sta2e-main-area-target, .sta2e-damage-controls .sta2e-squad-hit").forEach(input => {
       const controls = input.closest(".sta2e-damage-controls");
       input.addEventListener("change", () => syncShipDamageControls(controls));
       input.addEventListener("mousedown", e => e.stopPropagation());
@@ -22759,13 +22969,14 @@ function _onRenderChatMessageHTML(message, html) {
               // as part of this Apply, so _applyAreaSecondaryTargets must not
               // bill for it a second time.
               payload.areaSecondaryPrepaid = Math.max(0, Number(spendResult.areaSecondaryCost ?? 0) || 0);
+              payload.squadExtraPrepaid = Math.max(0, Number(spendResult.squadExtraCost ?? 0) || 0);
             } catch {}
           }
           btn.disabled      = true;
           btn.textContent   = "✓ Applied";
           btn.style.opacity = "0.5";
           const controls = btn.closest(".sta2e-damage-controls");
-          controls?.querySelectorAll(".sta2e-extra-damage, .sta2e-manual-adj, .sta2e-trait-damage-cb")
+          controls?.querySelectorAll(".sta2e-extra-damage, .sta2e-manual-adj, .sta2e-trait-damage-cb, .sta2e-squad-hit")
             .forEach(input => { input.disabled = true; });
           controls?.parentElement?.querySelectorAll(".sta2e-spend-panel input, .sta2e-spend-panel button")
             .forEach(el => { el.disabled = true; });

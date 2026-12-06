@@ -805,10 +805,8 @@ assert(created.at(-1).embedded.Tile.some(tile => tile.texture.src === generatedD
 await scenes.createStarSystemMapScene(generatedActor);
 assert.equal(uploads.length - beforeCatalogUploads, 4, "Current star and asteroid textures are reused");
 artworkMode = "existing";
-dialogChoice = "cancel";
-const previousUploadCount = uploads.length;
-assert.equal(await generator.promptProceduralPlanet({ id: "planet1", type: "Class-M" }, actor.id), null);
-assert.equal(uploads.length, previousUploadCount, "Cancel does not upload");
+// The Procedural Body dialog is retired (Planet Studio edits bodies now).
+assert.equal(generator.promptProceduralPlanet, undefined);
 context.foundry.applications.apps.FilePicker.implementation.upload = async () => { throw new Error("upload failed"); };
 await assert.rejects(generator.saveProceduralPlanetImage({ id: "planet1" }, actor.id, recipe), /upload failed/);
 

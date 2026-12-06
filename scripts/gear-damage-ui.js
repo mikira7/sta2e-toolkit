@@ -277,7 +277,12 @@ async function _postTaskComplications(message) {
   if (total < 1) return;
   await message.setFlag("sta2e-toolkit", "gearComplicationCardPosted", true);
   const { postTaskComplicationCard } = await import("./complication-card.js");
-  await postTaskComplicationCard({ total, actor, attackerName: actor.name, taskLabel: rollData.taskLabel ?? "" });
+  // A squad's missed attack may still Defeat a member to cancel a complication.
+  let squadMembers = [];
+  if (rollData.weaponContext?.squad) {
+    try { squadMembers = (await import("./squad.js")).squadDefeatCandidates(rollData.weaponContext.squad); } catch { /* none */ }
+  }
+  await postTaskComplicationCard({ total, actor, attackerName: actor.name, taskLabel: rollData.taskLabel ?? "", squadMembers });
 }
 
 /**

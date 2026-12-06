@@ -1,5 +1,5 @@
 /** Local orbital compositions. Previewing never uploads or changes a document. */
-import { normalizePlanetRecipe, renderPlanetPixelsAsync, planetSeedHash } from "./planet-generator.js";
+import { normalizePlanetRecipe, renderPlanetArt, planetSeedHash } from "./planet-generator.js";
 import { getStarSystemBackgrounds } from "./star-system-images.js";
 import { RING_BODY_SCALE } from "./gas-giant-material.js";
 import { createPlanetRenderProgress } from "./planet-render-progress.js";
@@ -87,7 +87,7 @@ export async function renderPlanetView(body, raw, { preview = false, onProgress 
       // whole-globe texture. Radius stays in output pixels, preserving detail.
       if (!["star", "asteroid"].includes(recipe.style)) {
         const diameter = height * settings.size / 100 / bodyScale;
-        const rendered = await renderPlanetPixelsAsync(recipe, width, { view: "portrait", lightDirection: settings.direction, onProgress,
+        const { rendered } = await renderPlanetArt(recipe, width, { view: "portrait", lightDirection: settings.direction, onProgress,
           viewport: { width, height, radius: diameter * .48 * bodyScale, cx: width * settings.x / 100, cy: height * settings.y / 100 } });
         texture = makeCanvas(rendered.width, rendered.height);
         texture.getContext("2d").putImageData(new ImageData(rendered.pixels, rendered.width, rendered.height), 0, 0);
@@ -96,7 +96,7 @@ export async function renderPlanetView(body, raw, { preview = false, onProgress 
       }
       const textureSize = preview ? Math.min(1024, Math.max(384, Math.ceil(height * settings.size / 100 / bodyScale)))
         : Math.min(4096, Math.max(1024, Math.ceil(height * settings.size / 100 / bodyScale)));
-      const rendered = await renderPlanetPixelsAsync(recipe, textureSize, { view: "portrait", lightDirection: settings.direction, onProgress });
+      const { rendered } = await renderPlanetArt(recipe, textureSize, { view: "portrait", lightDirection: settings.direction, onProgress });
       texture = makeCanvas(rendered.width, rendered.height ?? rendered.width);
       texture.getContext("2d").putImageData(new ImageData(rendered.pixels, rendered.width, rendered.width), 0, 0);
     }

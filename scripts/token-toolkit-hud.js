@@ -45,6 +45,7 @@ import { DEFLECTOR_SECTION } from "./deflector-hud.js";
 import { Q_SECTION } from "./q-hud.js";
 import { TREK_FX_SECTION } from "./trek-fx-hud.js";
 import { GEAR_SECTION } from "./gear-hud.js";
+import { SQUAD_SECTION } from "./squad-hud.js";
 
 const ARROWHEAD     = "modules/sta2e-toolkit/assets/arrowhead.svg";
 const PALETTE_CLASS = "sta2e-toolkit-hud-palette";
@@ -75,7 +76,7 @@ const VFX_SECTION = {
 };
 
 /** Root order, matching the column order the four controls used to appear in. */
-const SECTIONS = [SHIP_COMMAND_SECTION, WEAPON_SECTION, GEAR_SECTION, DEFLECTOR_SECTION, Q_SECTION, TREK_FX_SECTION, VFX_SECTION];
+const SECTIONS = [SHIP_COMMAND_SECTION, WEAPON_SECTION, SQUAD_SECTION, GEAR_SECTION, DEFLECTOR_SECTION, Q_SECTION, TREK_FX_SECTION, VFX_SECTION];
 
 /**
  * Which sections this token can offer. A section that throws while deciding is

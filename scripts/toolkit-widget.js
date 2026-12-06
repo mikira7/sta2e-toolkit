@@ -358,6 +358,15 @@ export class ToolkitWidget {
         () => game.sta2eToolkit?.openSceneWarpPanel?.(),
       ));
 
+      // Visual Novel Stage panel — GM only
+      btnContainer.appendChild(mkBtn(
+        "fas fa-person-rays",
+        "Visual Novel Stage",
+        "Direct the visual novel stage on this scene: who stands where, poses, backdrop",
+        LC.secondary ?? "#66ccff",
+        () => game.sta2eToolkit?.openVnStage?.(),
+      ));
+
       // VFX Test button — GM only
       btnContainer.appendChild(mkBtn(
         "fas fa-wand-magic-sparkles",

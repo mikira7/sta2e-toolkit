@@ -9,16 +9,26 @@
  * makes any view, any sun and live rotation (`yaw`) cheap.
  *
  * Raw WebGL (2 when available for seamless cube filtering, else 1), GLSL
- * ES 1.00 so one shader serves both. Rings come from a 4096-entry LUT of the
+ * ES 1.00 so one shader serves both. Low-sun shadows are traced over the
+ * bake's shadow layer with each material's own march distances and
+ * thresholds (SHADOW_KINDS), and cloud shadows are cast sideways from the deck. Rings come from a 4096-entry LUT of the
  * ring material's optical depth, its running integral (for the same
  * footprint prefilter as the CPU) and colour.
  */
 import { normalizePlanetRecipe, renderPlanetPixelsAsync, planetSurfacePoint, createPlanetTerrain } from "./planet-generator.js";
 import { createRingMaterial, RING_BODY_SCALE } from "./gas-giant-material.js";
 import { planetLightDirection } from "./planet-lighting.js";
-import { BAKE_LAYERS, bakePlanet, bakeKey } from "./planet-bake.js";
+import { BAKE_LAYERS, bakePlanet, bakeKey, SHADOW_HEIGHT_SCALE, CLOUD_HEIGHT_SCALE } from "./planet-bake.js";
 
 const LUT_N = 4096, LUT_MIN = .5, LUT_SPAN = .55;
+/** Each material's own shadow march (planet-mountain-lighting.js,
+ * gasCloudLighting, createGreenhouseClouds): reaches, the smoothstep width
+ * (base + footprint x k), the incidence it stops at, and its fade-in. */
+const SHADOW_KINDS = {
+  mountain: { kind: 1, dist: [.009, .020, .040], eps: [.002, .12], incMax: .65, gate: .08 },
+  gas: { kind: 2, dist: [.006, .018, 0], eps: [.0015, .12], incMax: .65, gate: .06 },
+  greenhouse: { kind: 3, dist: [.012, .028, 0], eps: [.002, .10], incMax: .7, gate: .06 },
+};
 const clamp = (v, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, v));
 const rgb = hex => [1, 3, 5].map(start => parseInt(hex.slice(start, start + 2), 16));
 const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * clamp(t));
@@ -32,7 +42,10 @@ precision highp float;
 uniform vec2 uSize, uCenter;
 uniform float uRadius, uRingUnit, uRingAspect, uBodyScale, uSin, uCos, uYaw;
 uniform vec3 uLight, uBodyLight, uHalf;
-uniform samplerCube uSurf, uRelief, uEmit, uCloud, uCloudRelief;
+uniform samplerCube uSurf, uRelief, uEmit, uCloud, uCloudRelief, uShadow;
+uniform float uShadowKind, uShadowIncMax, uShadowGate, uCastGain;
+uniform vec3 uShadowDist;
+uniform vec2 uShadowEps;
 uniform sampler2D uRingLut;
 uniform vec2 uLutScale;   // tau max, integral max
 uniform float uAmbient, uCloudy, uHabitable, uAtmosphere, uGlowStrength, uGas, uEnvelopeOrHot, uFrozen, uCraters;
@@ -40,6 +53,7 @@ uniform float uRings, uFrontOnly, uBackOnly, uRingIncidence, uTransFoot, uFresne
 uniform vec3 uHazeColor, uGlowColor, uCityColor;
 
 const float LUT_N = ${LUT_N}.0, LUT_MIN = ${LUT_MIN}, LUT_SPAN = ${LUT_SPAN};
+const float SHADOW_SCALE = ${SHADOW_HEIGHT_SCALE}, CLOUD_SCALE = ${CLOUD_HEIGHT_SCALE};
 
 float decode16(vec2 v) { return (v.x * 65280.0 + v.y * 255.0) / 65535.0; }
 vec4 lut(float r, float row) { return texture2D(uRingLut, vec2(clamp((r - LUT_MIN) / LUT_SPAN, 0.0, 1.0) * (LUT_N - 1.0) / LUT_N + 0.5 / LUT_N, row)); }
@@ -85,7 +99,16 @@ void frame(vec3 p, out vec3 e, out vec3 n) {
   e = l > 1e-4 ? vec3(p.z / l, 0.0, -p.x / l) : vec3(1.0, 0.0, 0.0);
   n = cross(p, e);
 }
+vec3 step3(vec3 edge, vec3 v) { return step(edge, v); }
 float signedUnit(float v) { return v * 2.0 - 1.0; }
+float occluderHeight(vec3 q) { return decode16(textureCube(uShadow, q).rg) * SHADOW_SCALE; }
+// One step of a material's shadow march: how far the sun ray at distance d
+// sits below the occluder there (curvature lifts the ray, as on the CPU).
+float occlusionAt(vec3 s, vec3 dir, float d, float h0, float rise, float eps) {
+  if (d <= 0.0) return 0.0;
+  float obstruction = occluderHeight(normalize(s + dir * d)) - h0 - d * rise - d * d * 0.5;
+  return smoothstep(0.0, eps, obstruction);
+}
 
 void main() {
   vec2 pix = vec2(gl_FragCoord.x, uSize.y - gl_FragCoord.y);
@@ -105,6 +128,10 @@ void main() {
     vec3 lt = uBodyLight - inc * s;
     float a = dot(lt, e), b = dot(lt, nn);
     float lightDot = dot(uLight, vec3(x, y, z));
+    float horizontal = sqrt(max(0.0, 1.0 - inc * inc));
+    vec3 sunDir = horizontal > 0.01 ? lt / length(lt) : vec3(0.0);
+    float footprint = 1.0 / (uRadius * max(0.15, z));
+    vec4 sh = textureCube(uShadow, s);
 
     float relief = a * signedUnit(rel.r) + b * signedUnit(rel.g);
     if (uCloudy > 0.5) relief *= smoothstep(0.0, 0.06, inc);
@@ -116,8 +143,35 @@ void main() {
       float nl = inc - (a * (rel.b * 4.0 - 2.0) + b * (rel.a * 4.0 - 2.0));
       directLight = uAmbient + (1.0 - uAmbient) * pow(max(1e-8, nl), 0.85) * step(0.0, nl);
     }
+    if (uShadowKind > 0.5 && sh.b > 0.0 && inc > 0.0 && inc < uShadowIncMax && horizontal > 0.01) {
+      float h0 = decode16(sh.rg) * SHADOW_SCALE, rise = inc / horizontal;
+      float eps = uShadowEps.x + footprint * uShadowEps.y;
+      vec3 dist = uShadowDist;
+      if (uShadowKind < 1.5) {
+        // Ridges: fixed reaches, skipping any shorter than the slope step.
+        float step = max(0.002, min(0.012, footprint * 0.6));
+        dist *= step3(vec3(step), dist);
+      } else if (uShadowKind < 2.5) {
+        // Gas cloud tops: reaches grow with the slope step.
+        float step = max(0.0035, min(0.015, footprint * 0.8));
+        dist = vec3(max(0.006, step), max(0.018, step * 2.0), 0.0);
+      } else {
+        float step = max(0.0025, min(0.014, footprint * 0.6));
+        dist *= step3(vec3(step), dist);
+      }
+      float occ = max(occlusionAt(s, sunDir, dist.x, h0, rise, eps),
+        max(occlusionAt(s, sunDir, dist.y, h0, rise, eps), occlusionAt(s, sunDir, dist.z, h0, rise, eps)));
+      directLight = uAmbient + (directLight - uAmbient) * (1.0 - occ * sh.b * smoothstep(0.0, uShadowGate, inc));
+    }
     float ringT = uRings > 0.5 ? ringTransmission(vec3(x, y, z) * uBodyScale) : 1.0;
     float cloudShadow = clr.b;
+    if (uCastGain > 0.0 && inc > 0.0 && horizontal > 0.01) {
+      // A low sun throws the deck's shadow sideways: the cloud sunward of
+      // here, at the deck's height, replaces the cloud overhead.
+      float reach = min(0.065, (0.006 + sh.a * CLOUD_SCALE) * horizontal / max(0.12, inc));
+      float caster = textureCube(uCloud, normalize(s + sunDir * reach)).a;
+      cloudShadow = clamp(cloudShadow + uCastGain * (caster * smoothstep(0.0, 0.06, inc) - cl.a), 0.0, 1.0);
+    }
     float cloudT = 1.0 - cloudShadow * max(0.0, lightDot);
     color *= (uAmbient + (directLight - uAmbient) * cloudT) * (0.12 + 0.88 * ringT);
     if (uHabitable > 0.5 && surf.a > 0.0 && lightDot > 0.0) {
@@ -312,6 +366,29 @@ export class PlanetGlRenderer {
     this.bakeKey = bake.key;
   }
 
+  /**
+   * Re-uploads only some tiles of the bake already uploaded (a partial re-bake
+   * after painting), then rebuilds the mipmaps. Falls back to a full upload
+   * when the bake is not the one on the GPU.
+   */
+  updateTiles(bake, tiles) {
+    if (this.bake !== bake || !tiles?.length) return this.upload(bake);
+    const gl = this.gl, N = bake.faceSize;
+    BAKE_LAYERS.forEach((name, unit) => {
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      gl.bindTexture(gl.TEXTURE_CUBE_MAP, this.cubes[unit]);
+      for (const tile of tiles) {
+        const cols = tile.colEnd - tile.colStart, rows = tile.rowEnd - tile.rowStart;
+        const data = new Uint8Array(cols * rows * 4), source = bake.layers[name][tile.face];
+        for (let row = 0; row < rows; row++)
+          data.set(source.subarray(((tile.rowStart + row) * N + tile.colStart) * 4, ((tile.rowStart + row) * N + tile.colEnd) * 4), row * cols * 4);
+        gl.texSubImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X + tile.face, 0, tile.colStart, tile.rowStart, cols, rows, gl.RGBA, gl.UNSIGNED_BYTE, data);
+      }
+      gl.generateMipmap(gl.TEXTURE_CUBE_MAP);
+    });
+    this.bakeKey = bake.key;
+  }
+
   _uploadLut(r) {
     const key = JSON.stringify(r);
     if (this.lutKey === key) return;
@@ -365,11 +442,18 @@ export class PlanetGlRenderer {
     f("uEnvelopeOrHot", gas || envelope || hot ? 1 : 0);
     f("uFrozen", r.texture === "frozen" ? 1 : 0);
     f("uCraters", this.bake?.meta.craters ? 1 : 0);
+    const shadows = SHADOW_KINDS[this.bake?.meta.shadows] ?? null;
+    f("uShadowKind", shadows ? shadows.kind : 0);
+    if (shadows) {
+      f("uShadowDist", ...shadows.dist); f("uShadowEps", ...shadows.eps);
+      f("uShadowIncMax", shadows.incMax); f("uShadowGate", shadows.gate);
+    }
+    f("uCastGain", this.bake?.meta.castGain ?? 0);
     f("uRings", r.rings ? 1 : 0);
     f("uFrontOnly", p.frontOnly ? 1 : 0); f("uBackOnly", p.backOnly ? 1 : 0);
     f("uRingIncidence", p.incidence); f("uTransFoot", p.transmissionFootprint); f("uFresnel", p.fresnel);
     f("uHazeColor", ...hazeColor); f("uGlowColor", ...rgb(r.atmosphereColor)); f("uCityColor", ...colors.city);
-    ["uSurf", "uRelief", "uEmit", "uCloud", "uCloudRelief", "uRingLut"].forEach((name, unit) => {
+    ["uSurf", "uRelief", "uEmit", "uCloud", "uCloudRelief", "uShadow", "uRingLut"].forEach((name, unit) => {
       if (u[name]) gl.uniform1i(u[name], unit);
       gl.activeTexture(gl.TEXTURE0 + unit);
       if (unit < BAKE_LAYERS.length) gl.bindTexture(gl.TEXTURE_CUBE_MAP, this.cubes[unit]);
@@ -380,6 +464,15 @@ export class PlanetGlRenderer {
     gl.enableVertexAttribArray(location);
     gl.vertexAttribPointer(location, 2, gl.FLOAT, false, 0, 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  /** Blanks this renderer's canvas. It keeps its last frame (preserveDrawingBuffer), so a host that stops drawing must clear it. */
+  clear() {
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
   }
 
   /** Draws straight to this renderer's canvas (live previews). */
@@ -433,14 +526,30 @@ export function faceSizeFor(size) {
   return [256, 512, 1024, 2048].find(n => n >= needed) ?? 2048;
 }
 
+export const GPU_MAX_FACE = 2048;
+/**
+ * The bake face a render needs, or null when the GPU should not draw it: stars
+ * and asteroids (CPU materials only), and views so close that even a 2048 face
+ * would be visibly softer than the CPU's per-pixel noise. A texel per output
+ * pixel at the disc centre is pi/2 x the globe's radius in pixels; up to 1.6x
+ * that is accepted, which admits a whole 4K globe (3088) but not a Low Orbit crop.
+ */
+export function planetGpuFaceSize(recipe, size, options = {}) {
+  const r = normalizePlanetRecipe(recipe);
+  if (["star", "asteroid"].includes(r.style)) return null;
+  const needed = Math.PI / 2 * planetViewParams(r, size, options).radius;
+  if (needed > GPU_MAX_FACE * 1.6) return null;
+  return [256, 512, 1024, 2048].find(n => n >= needed) ?? GPU_MAX_FACE;
+}
+
 let shared = null;
 const bakes = new Map();
 
 /** Bakes (cached) and renders on the GPU; stars and asteroids stay on the CPU renderer. */
 export async function renderPlanetPixelsGL(recipe, size = 512, options = {}) {
   const r = normalizePlanetRecipe(recipe);
-  if (["star", "asteroid"].includes(r.style) || !planetGlAvailable()) return renderPlanetPixelsAsync(r, size, options);
-  const faceSize = options.faceSize ?? faceSizeFor(options.viewport?.radius ? options.viewport.radius * 2 : size);
+  const faceSize = options.faceSize ?? planetGpuFaceSize(r, size, options);
+  if (!faceSize || !planetGlAvailable()) return renderPlanetPixelsAsync(r, size, options);
   const key = bakeKey(r, faceSize);
   let bake = bakes.get(key);
   if (!bake) {

@@ -863,7 +863,7 @@ function warnMissingStarArt(starSystem) {
  * each regeneration. Falls back to the primary star image when the composite
  * can't be built (missing art, no actor id, no upload permission, error).
  */
-async function resolveStarSystemPortraitImage(starSystem, { actorId = "", knownPath = "" } = {}) {
+export async function resolveStarSystemPortraitImage(starSystem, { actorId = "", knownPath = "" } = {}) {
   const stars = starSystem?.stars ?? [];
   // The primary anchors the portrait. If it has no art, bail rather than let a
   // companion's sprite silently stand in for the whole system.
@@ -2164,6 +2164,32 @@ function romanNumeral(value) {
   return ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII"][value - 1] ?? String(value);
 }
 
+/**
+ * Carry a change of system designation into the planet and moon names built
+ * from it. Generation names a planet "<designation> <numeral>" and a moon
+ * "<planet name> <numeral>", so every derived name starts with the old
+ * designation followed by a space (or is exactly it); those get the prefix
+ * swapped. A name the GM typed ("Bajor") does not start with it and is left
+ * alone. Mutates `starSystem.worlds` in place and returns the count renamed.
+ */
+export function renameDesignatedBodies(starSystem, oldDesignation, newDesignation) {
+  const from = String(oldDesignation ?? "").trim();
+  const to = String(newDesignation ?? "").trim();
+  if (!from || !to || from === to) return 0;
+  let renamed = 0;
+  const swap = (body) => {
+    const name = String(body?.name ?? "");
+    if (name !== from && !name.startsWith(`${from} `)) return;
+    body.name = to + name.slice(from.length);
+    renamed += 1;
+  };
+  for (const world of starSystem?.worlds ?? []) {
+    swap(world);
+    for (const moon of world?.moonRecords ?? []) swap(moon);
+  }
+  return renamed;
+}
+
 function actorTypes() {
   const types = game.system?.documentTypes?.Actor ?? Object.keys(CONFIG.Actor?.dataModels ?? {});
   return Array.isArray(types) && types.length ? types : ["character"];
@@ -2509,6 +2535,24 @@ export class StarSystemActorSheet extends foundry.appv1.sheets.ActorSheet {
     root.querySelectorAll("[data-ss-action]").forEach(button => {
       button.addEventListener("click", event => this._handleAction(event));
     });
+    // Star, world and moon cards collapse. The sheet re-renders on every save
+    // and action, so the open ones are remembered on the instance and reopened;
+    // a card the template opens itself (a body with no name yet) stays open.
+    // Action buttons sit in a card's title row: _handleAction's preventDefault
+    // is what stops their click from also toggling the card.
+    this._ssOpenCards ??= new Set();
+    root.querySelectorAll("details[data-ss-card]").forEach(card => {
+      const id = card.dataset.ssCard;
+      if (this._ssOpenCards.has(id)) card.open = true;
+      card.addEventListener("toggle", () => {
+        if (card.open) this._ssOpenCards.add(id);
+        else this._ssOpenCards.delete(id);
+      });
+    });
+    // The header's More menu closes once something in it is used.
+    root.querySelectorAll(".sta2e-ss-more-menu [data-ss-action]").forEach(button => {
+      button.addEventListener("click", () => button.closest("details")?.removeAttribute("open"));
+    });
     root.querySelectorAll("select[data-ss-type-change]").forEach(select => {
       select.addEventListener("change", event => this._handleTypeChange(event));
     });
@@ -2519,7 +2563,7 @@ export class StarSystemActorSheet extends foundry.appv1.sheets.ActorSheet {
     const button = event.currentTarget;
     const action = button.dataset.ssAction;
     const form = button.closest("form");
-    const gmOnlyActions = new Set(["generate", "refresh-portrait", "refresh-star-art", "add-world", "add-feature", "add-hazard", "add-moon", "add-star", "randomize-world", "randomize-moon", "randomize-star", "remove-moon", "remove-row", "create-scene", "procedural-world", "procedural-moon", "procedural-star", "planet-scene", "planet-viewscreen"]);
+    const gmOnlyActions = new Set(["generate", "refresh-portrait", "refresh-star-art", "add-world", "add-feature", "add-hazard", "add-moon", "add-star", "randomize-world", "randomize-moon", "randomize-star", "remove-moon", "remove-row", "create-scene", "procedural-world", "procedural-moon", "procedural-star", "planet-scene", "planet-viewscreen", "planet-studio"]);
     if (gmOnlyActions.has(action) && !game.user?.isGM) {
       ui.notifications.warn("STA2e Toolkit: Only the GM can modify generated star system records.");
       return;
@@ -2589,30 +2633,31 @@ export class StarSystemActorSheet extends foundry.appv1.sheets.ActorSheet {
       return;
     }
 
+    if (action === "planet-studio") {
+      // Save the form first, so the studio opens on what the sheet shows.
+      if (form) await this.actor.setFlag(MODULE_ID, STAR_SYSTEM_FLAG, normalizeStarSystemData(this._dataFromForm(form).starSystem));
+      const { openPlanetStudio } = await import("./planet-studio-app.js");
+      openPlanetStudio({ actor: this.actor });
+      return;
+    }
+
     if (["procedural-world", "procedural-moon", "procedural-star"].includes(action)) {
-      if (this._planetGenerationBusy) return;
-      this._planetGenerationBusy = true;
+      // Planet Studio is the one editor for procedural art: each body's palette
+      // button opens it on that body (the old Procedural Body dialog is retired).
+      // The form is saved first so the studio, which reads the actor, sees the
+      // body, and so a row added since the last save already has its id.
       try {
-        const data = form ? this._dataFromForm(form).starSystem : getStarSystemData(this.actor);
+        const data = normalizeStarSystemData(form ? this._dataFromForm(form).starSystem : getStarSystemData(this.actor));
         const world = data.worlds[Number(button.dataset.index)];
         const body = action === "procedural-star" ? data.stars[Number(button.dataset.index)] : action === "procedural-moon" ? world?.moonRecords?.[Number(button.dataset.moonIndex)] : world;
         if (!body) return;
-        const { promptProceduralPlanet } = await import("./planet-generator.js");
-        const art = await promptProceduralPlanet(body, this.actor.id);
-        if (!art) return;
-        Object.assign(body, art);
-        if (action !== "procedural-star") body.imageLayers = { base: art.image, polarCap: "", cloud: "", ring: "" };
-        const normalized = normalizeStarSystemData(data);
-        await this.actor.setFlag(MODULE_ID, STAR_SYSTEM_FLAG, normalized);
-        if (action === "procedural-star") {
-          const portrait = await resolveStarSystemPortraitImage(normalized, { actorId: this.actor.id, knownPath: this.actor.img });
-          if (portrait) await this.actor.update({ img: portrait, "prototypeToken.texture.src": portrait });
-        }
-        this.render(false);
+        if (form) await this.actor.setFlag(MODULE_ID, STAR_SYSTEM_FLAG, data);
+        const { openPlanetStudio } = await import("./planet-studio-app.js");
+        openPlanetStudio({ actor: this.actor, focusId: String(body.id) });
       } catch (error) {
-        console.error("STA2e Toolkit | Procedural planet failed", error);
+        console.error("STA2e Toolkit | Opening Planet Studio failed", error);
         ui.notifications.error(`STA2e Toolkit: ${error.message}`);
-      } finally { this._planetGenerationBusy = false; }
+      }
       return;
     }
 
@@ -2954,6 +2999,10 @@ export class StarSystemActorSheet extends foundry.appv1.sheets.ActorSheet {
     worlds.forEach((world, index) => {
       world.moonRecords = moonRecords.get(index) ?? [];
     });
+    // Every write path reads the form through here, so a renamed designation
+    // carries into the planet and moon names whichever one saves it. The
+    // stored flag still holds the old designation until that write lands.
+    renameDesignatedBodies({ worlds }, getStarSystemData(this.actor)?.designation, value("starSystem.designation"));
 
     const starSystem = normalizeStarSystemData({
       isStarSystem: true,

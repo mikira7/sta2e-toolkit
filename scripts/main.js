@@ -71,6 +71,7 @@ import { LcarsActionRing } from "./lcars-action-ring.js";
 import { registerTraitItemSheetFields } from "./trait-item-sheet.js";
 import { getCrewManifest, STATION_SLOTS, getAssignedShips, setAssignedShips, normalizeAssignedShips, readOfficerStats, openCrewManifest, findOfficerStation, stationLabel, SHIP_CREW_ACTION, applyShipCrewRequest } from "./crew-manifest.js";
 import { registerShipCrewTab } from "./ship-crew-tab.js";
+import { registerSquadInitiative } from "./squad-initiative.js";
 import { registerTosSheetTheme, refreshTosSheets, sheetSkinOf } from "./tos-sheet-theme.js";
 import { getLcTokens, getActiveLcThemeKey, migrateRetiredThemes, withBaseLcTheme } from "./lcars-theme.js";
 import { lcarsChatCard } from "./chat-card-frame.js";
@@ -122,6 +123,9 @@ import { registerAppearance, handleAppearanceRequest, applyLook, setWorn, applyM
 import { registerAppearanceSheet } from "./appearance-sheet.js";
 import { registerAppearanceHud } from "./appearance-hud.js";
 import { openAppearanceManager } from "./appearance-manager.js";
+import { registerVnStage, describeCast as describeVnCast } from "./vn-stage.js";
+import { registerVnStagePanel, toggleVnStagePanel, addStageActor, patchStageEntry, clearStage } from "./vn-stage-panel.js";
+import { normalizeMode as normalizeVnMode } from "./vn-stage-data.js";
 import { pickArt } from "./art-browser.js";
 import { openTokenMaker } from "./token-maker.js";
 import { registerStarfleetRings } from "./starfleet-ring.js";
@@ -140,6 +144,7 @@ import { GROUND_PHASER_VFX_ACTION, playGroundPhaserVfxFromSocket } from "./groun
 import { GROUND_ENERGY_VFX_ACTION, playGroundEnergyVfxFromSocket } from "./ground-energy-vfx.js";
 import { GROUND_MELEE_VFX_ACTION, playGroundMeleeVfxFromSocket } from "./ground-melee-vfx.js";
 import { GROUND_GOO_VFX_ACTION, playGroundGooVfxFromSocket } from "./ground-goo-vfx.js";
+import { CHANGELING_WHIP_VFX_ACTION, playChangelingWhipVfxFromSocket } from "./changeling-whip-vfx.js";
 import { BOLT_TRAVEL_VFX_ACTION, playBoltTravelLocal } from "./bolt-travel-vfx.js";
 import { registerGroundWeaponItemSheetFields } from "./ground-weapon-item-sheet.js";
 import {
@@ -631,6 +636,8 @@ Hooks.once("init", () => {
   registerAppearance();
   registerAppearanceSheet();
   registerAppearanceHud();
+  registerVnStage();
+  registerVnStagePanel();
   registerStarfleetRings();
   registerEmblemSettings();
   registerTrekFx();
@@ -1196,6 +1203,22 @@ Hooks.once("ready", async () => {
   game.sta2eToolkit.openWarpViewscreenPanel = () => warpViewscreenPanel.toggle();
   game.sta2eToolkit.sceneWarpPanel     = sceneWarpPanel;
   game.sta2eToolkit.openSceneWarpPanel = () => sceneWarpPanel.toggle();
+  // Visual Novel Stage (scene flags vnMode / vnStage; poses from the Appearance Manager's Stage tab)
+  game.sta2eToolkit.openVnStage = () => toggleVnStagePanel();
+  game.sta2eToolkit.stageCharacter = async (actorOrToken, { x = null, pose = "" } = {}) => {
+    const doc = actorOrToken?.document ?? actorOrToken;
+    const scene = canvas?.scene;
+    if (!scene) return;
+    // A token on this scene stands through its override; anything else is added by hand.
+    if (doc?.documentName === "Token" && doc.parent?.id === scene.id) {
+      return patchStageEntry(scene, `t:${doc.id}`, { x, pose, hidden: false });
+    }
+    const actor = doc?.documentName === "Token" ? (doc.baseActor ?? game.actors.get(doc.actorId)) : doc;
+    return addStageActor(scene, actor?.id, { x, pose });
+  };
+  game.sta2eToolkit.setStagePose = (key, pose) => patchStageEntry(canvas?.scene, key, { pose });
+  game.sta2eToolkit.clearStage = () => clearStage(canvas?.scene);
+  game.sta2eToolkit.getStageCast = () => describeVnCast().map(({ figure, ...e }) => ({ ...e, name: figure.name, poseName: figure.pose?.name ?? null }));
   game.sta2eToolkit.sceneEffectsPanel = sceneEffectsPanel;
   game.sta2eToolkit.openSceneEffectsPanel = () => sceneEffectsPanel.toggle();
   game.sta2eToolkit.shakeCanvas = broadcastCanvasShake;
@@ -1222,6 +1245,8 @@ Hooks.once("ready", async () => {
   game.sta2eToolkit.testShieldIdleVFX = level => testShieldIdle(level);
   game.sta2eToolkit.openShipVfxAnchorEditor = openShipVfxAnchorEditor;
   game.sta2eToolkit.openObjectVfxEditor = openShipVfxAnchorEditor;
+  // Planet Studio: openPlanetStudio({actor}) for a star system, or no actor for a free planet pack.
+  game.sta2eToolkit.openPlanetStudio = options => import("./planet-studio-app.js").then(m => m.openPlanetStudio(options));
   game.sta2eToolkit.applyLook = applyLook;
   game.sta2eToolkit.setWorn = setWorn;
   game.sta2eToolkit.applyMimic = applyMimic;
@@ -1763,6 +1788,11 @@ Hooks.once("ready", async () => {
     if (msg.action === GROUND_GOO_VFX_ACTION) {
       noteVfxReceived(msg.action);
       playGroundGooVfxFromSocket(msg);
+      return;
+    }
+    if (msg.action === CHANGELING_WHIP_VFX_ACTION) {
+      noteVfxReceived(msg.action);
+      playChangelingWhipVfxFromSocket(msg);
       return;
     }
 
@@ -2875,6 +2905,65 @@ Hooks.on("renderSceneConfig", (app, html) => {
   const basicsTab = root.querySelector('.tab[data-tab="basics"]')
     ?? root.querySelector('section[data-tab="basics"]');
 
+  if (basicsTab) basicsTab.appendChild(section);
+  else (root.querySelector("form") ?? root).appendChild(section);
+  app.setPosition?.({ height: "auto" });
+});
+
+// ---------------------------------------------------------------------------
+// renderSceneConfig — "Visual Novel Stage" section (flag vnMode, native form
+// paths, so Foundry's own submit saves it). The live cast is vnStage, written
+// by the stage panel; vn-stage.js draws it.
+// ---------------------------------------------------------------------------
+
+Hooks.on("renderSceneConfig", (app, html) => {
+  if (!game.user.isGM) return;
+  const root = html instanceof HTMLElement ? html : (html[0] ?? html);
+  if (root.querySelector(".sta2e-vn-fieldset")) return;
+  const scene = app.document ?? app.object;
+  if (!scene) return;
+  const m = normalizeVnMode(scene.getFlag("sta2e-toolkit", "vnMode"));
+  const esc = (s) => String(s ?? "").replace(/"/g, "&quot;");
+  const p = "flags.sta2e-toolkit.vnMode";
+  const section = document.createElement("fieldset");
+  section.className = "sta2e-vn-fieldset";
+  section.innerHTML = `
+    <legend>Visual Novel Stage</legend>
+    <div class="form-group">
+      <label>Visual Novel Stage</label>
+      <input type="checkbox" name="${p}.enabled" ${m.enabled ? "checked" : ""}/>
+      <p class="notes">Show a full-screen backdrop with the characters' standing art (the Stage tab of each actor's Appearances) over the map. The GM directs it from the Visual Novel Stage panel.</p>
+    </div>
+    <div class="form-group">
+      <label>Follow Tokens</label>
+      <input type="checkbox" name="${p}.followTokens" ${m.followTokens ? "checked" : ""}/>
+      <p class="notes">Characters whose tokens are on the viewed level stand on stage by themselves, ordered left to right as on the map. Hidden tokens stay off stage for players.</p>
+    </div>
+    <div class="form-group">
+      <label>Backdrop</label>
+      <select name="${p}.background">
+        <option value="level" ${m.background === "level" ? "selected" : ""}>The viewed level's background</option>
+        <option value="custom" ${m.background === "custom" ? "selected" : ""}>A different image</option>
+      </select>
+      <p class="notes">With the level's background, each level of the scene is its own location.</p>
+    </div>
+    <div class="form-group">
+      <label>Backdrop Image</label>
+      <div class="form-fields"><file-picker name="${p}.customBackground" type="imagevideo" value="${esc(m.customBackground)}"></file-picker></div>
+    </div>
+    <div class="form-group">
+      <label>Backdrop Fit</label>
+      <select name="${p}.fit">
+        <option value="cover" ${m.fit === "cover" ? "selected" : ""}>Fill the screen</option>
+        <option value="contain" ${m.fit === "contain" ? "selected" : ""}>Show it whole</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label>Show the Map</label>
+      <input type="checkbox" name="${p}.showMap" ${m.showMap ? "checked" : ""}/>
+      <p class="notes">No backdrop: the figures stand over the map itself.</p>
+    </div>`;
+  const basicsTab = root.querySelector('.tab[data-tab="basics"]') ?? root.querySelector('section[data-tab="basics"]');
   if (basicsTab) basicsTab.appendChild(section);
   else (root.querySelector("form") ?? root).appendChild(section);
   app.setPosition?.({ height: "auto" });
@@ -5021,6 +5110,8 @@ Hooks.on("renderSTAStarshipSheet2e",  _addShipToolkitSettingsButton);
 // Crew tab — registered after the sheet-roller hooks above so the NPC Ship
 // block already exists when the tab strip is placed beneath it.
 registerShipCrewTab();
+// Squads take one place in the combat tracker (squad-initiative.js).
+registerSquadInitiative();
 Hooks.on("renderSTASmallCraftSheet2e", _addShipToolkitSettingsButton);
 // TOS sheet overlay — tags the 2e sheets' template roots (styles/tos-sheet.css).
 registerTosSheetTheme();
@@ -5056,11 +5147,27 @@ for (const hook of ["renderSTACharacterSheet2e", "renderSTANPCSheet2e", "renderS
 // can see and act for each officer without needing tokens on the canvas.
 // ---------------------------------------------------------------------------
 
+// createCombatant fires on every client, and `userId` cannot tell apart two
+// windows signed in as the same GM account — both passed the old userId check
+// and each added the whole crew. preCreateCombatant runs only on the client
+// that asked, so it marks the ship combatants this client is adding.
+const _combatantsAddedHere = new Set();
+const _combatantKey = (combatId, data) => `${combatId}|${data?.tokenId ?? ""}|${data?.actorId ?? ""}`;
+Hooks.on("preCreateCombatant", (combatant, data) => {
+  if (!game.user.isGM || !combatant.parent) return;
+  const key = _combatantKey(combatant.parent.id, { tokenId: data?.tokenId ?? combatant.tokenId, actorId: data?.actorId ?? combatant.actorId });
+  _combatantsAddedHere.add(key);
+  setTimeout(() => _combatantsAddedHere.delete(key), 30000);
+});
+
 Hooks.on("createCombatant", async (combatant, _options, userId) => {
   // GM only — don't run on player clients
   if (!game.user.isGM) return;
   // Only react to combatants the current user just created
   if (userId !== game.user.id) return;
+  // ...and only in the window that created it.
+  const key = _combatantKey(combatant.parent?.id, combatant);
+  if (!_combatantsAddedHere.delete(key)) return;
 
   // Resolve the actor — for wildcard tokens, get the synthetic actor via the
   // canvas token so getCrewManifest can correctly find the token-scoped manifest

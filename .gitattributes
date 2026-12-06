@@ -28,3 +28,6 @@ docs/** export-ignore
 tests/** export-ignore
 tools/** export-ignore
 .gitattributes export-ignore
+
+# Planet Studio dev shell: Foundry serves module .html as text, so it only works from a dev server.
+tools/planet-studio/** export-ignore

@@ -43,6 +43,9 @@ export function createGreenhouseClouds(recipe, terrain, colors) {
   };
   return {
     sample: (x, y, z) => field(x, y, z).color,
+    // For the GPU renderer: the deck height the relief marches over, and its shadow strength.
+    heightAt: (x, y, z, footprint = 0) => field(x, y, z, footprint).height,
+    shadowGain: relief * .42,
     sampleSurface(x, y, z, lightDirection, footprint = 0) {
       const current = field(x, y, z, footprint);
       const incidence = x * lightDirection.x + y * lightDirection.y + z * lightDirection.z;
@@ -87,9 +90,12 @@ export function createPlanetIce(recipe, terrain) {
       + (terrain.noise(x * 7 + 11, y * 7 + 41, z * 7 + 79) - .5) * .09
       + (["terrestrial", "ocean"].includes(recipe.style) ? (terrain.fbm(x * 55 + 31, y * 55 + 73, z * 55 + 19, 3) - .5) * .035 : 0);
   };
+  // Calibrated on the unpainted world, like the sea level (planet-paint.js).
+  const calibrate = terrain.unpaintedElevation ?? terrain.elevation;
   const samples = Array.from({ length: 2048 }, (_, i) => {
     const y = 1 - (i + .5) / 1024, radius = Math.sqrt(1 - y * y), angle = i * Math.PI * (3 - Math.sqrt(5));
-    return coldness(Math.cos(angle) * radius, y, Math.sin(angle) * radius);
+    const x = Math.cos(angle) * radius, z = Math.sin(angle) * radius;
+    return coldness(x, y, z, calibrate(x, y, z));
   }).sort((a, b) => a - b);
   const threshold = samples[Math.floor((1 - coverage) * (samples.length - 1))];
   const edge = ["terrestrial", "ocean"].includes(recipe.style) ? .006 : .02;
@@ -225,5 +231,8 @@ export function createPlanetWeather(recipe, terrain, ice) {
     const ashColor = blend(fumes, [91, 83, 79], clamp(plume * 2));
     return { alpha, shade, shadow, ...(toxic ? { color: blend(cloudColor, ashColor, toxic * .75) } : {}) };
   };
-  return { sample, hurricanes };
+  // For the GPU renderer: the deck height that throws a low sun's cloud shadow
+  // sideways, and how strongly the cast shadow replaces the overhead one.
+  return { sample, hurricanes, deckHeight: (x, y, z) => amount && thickness ? densityAt(x, y, z).height : 0,
+    castGain: relief * thickness * (wispy ? .12 : .52) };
 }

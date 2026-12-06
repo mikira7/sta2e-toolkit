@@ -1880,6 +1880,19 @@ export function registerSettings() {
     scope: "client", config: true, type: Boolean, default: true,
   });
 
+  // World scope: it decides how saved planet art looks, which every player sees.
+  // Read by planet-generator.js `useGpuPlanetRenderer`.
+  game.settings.register("sta2e-toolkit", "planetRenderer", {
+    name: "Procedural Planets — Renderer",
+    hint: "How generated planet and moon artwork is drawn when it is saved. GPU bakes the planet "
+        + "as a 3D surface and lights it on the graphics card: much faster, with shadows from any "
+        + "sun direction. Classic draws every pixel on the CPU. Existing art is kept either way; "
+        + "the choice applies the next time a body's artwork is generated. Stars, asteroids and "
+        + "very close orbital views always use Classic.",
+    scope: "world", config: true, type: String, default: "cpu",
+    choices: { cpu: "Classic (CPU)", gpu: "GPU (3D bake) — experimental" },
+  });
+
   game.settings.register("sta2e-toolkit", "sceneWarpStarSpeed", {
     name: "Scene Warp — Star Speed",
     hint: "Percent trim on the whole field, sublight drift included. Raise it if warp reads too sedate on a large scene.",

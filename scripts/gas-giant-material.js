@@ -105,7 +105,9 @@ function createIceGiantMaterial(recipe, { noise, fbm }, colors, rampAt) {
     return { color, emission: null, height };
   };
   const sampleSurface = gasCloudLighting(recipe, field);
-  return { sample: (x, y, z) => sampleSurface(x, y, z).color, sampleSurface, belts, storms };
+  return { sample: (x, y, z) => sampleSurface(x, y, z).color, sampleSurface, belts, storms,
+    // For the GPU renderer: the cloud-top height the relief marches over, and its shadow strength.
+    heightAt: (x, y, z) => field(x, y, z).height, shadowGain: (recipe.gasCloudRelief ?? 70) / 100 * .30 };
 }
 
 export function createGasGiantMaterial(recipe, { noise, fbm }, colors) {
@@ -208,7 +210,9 @@ export function createGasGiantMaterial(recipe, { noise, fbm }, colors) {
     return { color, emission: rampAt(Math.min(1, heat + .13)).map(v => v * glow), height };
   };
   const sampleSurface = gasCloudLighting(recipe, field);
-  return { sample: (x, y, z) => sampleSurface(x, y, z).color, sampleSurface, belts, storms };
+  return { sample: (x, y, z) => sampleSurface(x, y, z).color, sampleSurface, belts, storms,
+    // For the GPU renderer: the cloud-top height the relief marches over, and its shadow strength.
+    heightAt: (x, y, z) => field(x, y, z).height, shadowGain: (recipe.gasCloudRelief ?? 70) / 100 * .30 };
 }
 
 /** A radial optical-depth table and its integral provide footprint filtering.

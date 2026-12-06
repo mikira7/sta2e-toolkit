@@ -28,7 +28,7 @@
 import {
   MODULE, LIBRARY_FLAG, STATE_FLAG, WEARABLE_TYPES, normalizeLibrary, normalizeLook, newLookId,
   pairImages, looksFromVisage, parseKeywords, normalizeState, normalizeRing, ringFromToken,
-  ringUpdates, rebaseVisual, ruleKey, findVersion,
+  ringUpdates, rebaseVisual, ruleKey, findVersion, normalizePose,
 } from "./appearance-data.js";
 import { saveAsWebp, isConvertible, formatBytes } from "./webp-convert.js";
 import { pickArt, pickFolder, pickImageFile, listFolderImages } from "./art-browser.js";
@@ -67,6 +67,17 @@ function _keywords() {
     tokenKeywords:    get("appearanceTokenKeywords", ["token"]),
     portraitKeywords: get("appearancePortraitKeywords", ["portrait"]),
   };
+}
+
+/** A card badge counting a look's stage poses, or "". */
+function _stageBadge(owner) {
+  const n = owner?.stage?.poses?.length ?? 0;
+  return n ? `<span class="sta2e-ap-badge is-stage" data-tooltip="${n} stage pose${n === 1 ? "" : "s"}"><i class="fas fa-person-rays"></i></span>` : "";
+}
+
+/** A pose's framing as the custom properties the stage preview reads. */
+function _poseVars(p) {
+  return `--vn-x:${p.offsetX ?? 0};--vn-y:${p.offsetY ?? 0};--vn-s:${p.scale ?? 1};--vn-flip:${p.flip ? -1 : 1}`;
 }
 
 /** Core status effects plus the toolkit's own conditions, for the rule picker. */
@@ -154,6 +165,8 @@ class AppearanceManagerApp extends foundry.applications.api.ApplicationV2 {
       ring,
       maker:    this._lib.baseMaker ?? null,
       versions: this._lib.baseVersions ?? [],
+      // The Original's standing art for the Visual Novel Stage (`baseStage`).
+      stage:    this._lib.baseStage ? foundry.utils.deepClone(this._lib.baseStage) : null,
     };
   }
 
@@ -239,6 +252,10 @@ class AppearanceManagerApp extends foundry.applications.api.ApplicationV2 {
         <button type="button" class="sta2e-ap-tab ${this._tab === "rules" ? "is-active" : ""}" data-action="ap-tab" data-tab="rules">
           <i class="fas fa-bolt"></i> Automatic Looks <span class="sta2e-ap-pill">${lib.rules.length}</span>
         </button>
+        <button type="button" class="sta2e-ap-tab ${this._tab === "stage" ? "is-active" : ""}" data-action="ap-tab" data-tab="stage"
+          data-tooltip="Standing art for scenes marked as a Visual Novel Stage — each look can have its own poses">
+          <i class="fas fa-person-rays"></i> Stage <span class="sta2e-ap-pill">${[this._base, ...lib.looks].reduce((n, o) => n + (o.stage?.poses?.length ?? 0), 0)}</span>
+        </button>
       </nav>`;
   }
 
@@ -257,6 +274,7 @@ class AppearanceManagerApp extends foundry.applications.api.ApplicationV2 {
       look.mimicked ? `<span class="sta2e-ap-badge is-mimic" data-tooltip="Stored from a Mimic — never rolled at random"><i class="fas fa-user-secret"></i></span>` : "",
       look.tokenName ? `<span class="sta2e-ap-badge is-name" data-tooltip="Token shows as: ${_esc(look.tokenName)}"><i class="fas fa-id-badge"></i></span>` : "",
       look.ring?.enabled ? `<span class="sta2e-ap-badge is-ring" data-tooltip="Dynamic ring" style="--ap-a:${look.ring.ringColor ?? "var(--ap-primary)"}"><i class="fas fa-ring"></i></span>` : "",
+      _stageBadge(look),
     ].join("");
     return `
       <button type="button" class="sta2e-ap-card ${sel ? "is-selected" : ""}" data-action="ap-select" data-look="${look.id}">
@@ -278,6 +296,7 @@ class AppearanceManagerApp extends foundry.applications.api.ApplicationV2 {
       versions.length ? `<span class="sta2e-ap-badge is-version" data-tooltip="${_esc(`Own versions: ${versions.join(" · ")}`)}"><i class="fas fa-layer-group"></i></span>` : "",
       b.scale !== 1 ? `<span class="sta2e-ap-badge is-scale" data-tooltip="Scale">×${b.scale}</span>` : "",
       b.ring?.enabled ? `<span class="sta2e-ap-badge is-ring" data-tooltip="Dynamic ring" style="--ap-a:${b.ring.ringColor ?? "var(--ap-primary)"}"><i class="fas fa-ring"></i></span>` : "",
+      _stageBadge(b),
     ].join("");
     return `
       <button type="button" class="sta2e-ap-card is-base ${this._sel === BASE_ID ? "is-selected" : ""}" data-action="ap-select" data-look="${BASE_ID}"
@@ -298,6 +317,8 @@ class AppearanceManagerApp extends foundry.applications.api.ApplicationV2 {
       for (const obj of [owner, ...(owner.versions ?? [])]) {
         for (const slot of ["token", "portrait"]) if (isConvertible(obj[slot])) out.push({ obj, slot });
       }
+      // Stage poses are art too.
+      for (const pose of owner.stage?.poses ?? []) if (isConvertible(pose.src)) out.push({ obj: pose, slot: "src" });
     }
     return out;
   }
@@ -598,12 +619,128 @@ class AppearanceManagerApp extends foundry.applications.api.ApplicationV2 {
       </section>`;
   }
 
+  // ── Stage tab (Visual Novel Stage poses) ─────────────────────────────────────
+
+  /** The look (or the Original) whose poses the Stage tab is editing. */
+  _stageOwner() {
+    return this._sel === BASE_ID ? this._base : (this._selected() ?? this._base);
+  }
+
+  /** The selected pose of `owner`, falling back to its default, then its first. */
+  _selectedPose(owner) {
+    const poses = owner?.stage?.poses ?? [];
+    return poses.find(p => p.id === this._poseSel)
+      ?? poses.find(p => p.id === owner.stage?.defaultPoseId)
+      ?? poses[0] ?? null;
+  }
+
+  _stageGallery() {
+    return `
+      <section class="sta2e-ap-gallery">
+        <div class="sta2e-ap-toolbar">
+          <span class="sta2e-ap-muted">Pick a look, then give it standing art. A scene marked as a Visual Novel Stage shows the poses of whatever look the character is wearing — the Original's when the look has none.</span>
+        </div>
+        <div class="sta2e-ap-grid">
+          ${this._baseCard()}
+          ${this._lib.looks.map(l => this._card(l)).join("")}
+        </div>
+      </section>`;
+  }
+
+  _stageEditor() {
+    const owner = this._stageOwner();
+    const isBase = owner.id === BASE_ID;
+    const poses = owner.stage?.poses ?? [];
+    const pose = this._selectedPose(owner);
+    const others = [this._base, ...this._lib.looks].filter(o => o.id !== owner.id && o.stage?.poses?.length);
+    const copy = others.length ? `
+      <select data-stage-copy data-tooltip="Add copies of another look's poses to this one">
+        <option value="">Copy poses from…</option>
+        ${others.map(o => `<option value="${o.id}">${_esc(o.id === BASE_ID ? "Original" : (o.name || "Unnamed look"))} (${o.stage.poses.length})</option>`).join("")}
+      </select>` : "";
+    const title = isBase ? `<i class="fas fa-user"></i> Original` : _esc(owner.name || "Unnamed look");
+    const preview = pose
+      ? `<div class="sta2e-ap-vn-figure" style="${_poseVars(pose)}">${_media(pose.src)}</div>`
+      : `<div class="sta2e-ap-stage-empty"><i class="fas fa-person-rays"></i><span>Drop standing art here, or add a pose</span></div>`;
+    const strip = poses.map(p => `
+      <button type="button" class="sta2e-ap-vn-thumb ${p.id === pose?.id ? "is-selected" : ""}" data-action="ap-pose-select" data-pose="${p.id}"
+        data-tooltip="${_esc(p.name || "Unnamed pose")}${p.id === owner.stage?.defaultPoseId ? " — default" : ""}">
+        ${_media(p.src)}
+        ${p.id === owner.stage?.defaultPoseId ? `<i class="fas fa-star sta2e-ap-vn-star"></i>` : ""}
+        <span data-pose-name-for="${p.id}">${_esc(p.name || "Unnamed")}</span>
+      </button>`).join("");
+    const idx = pose ? poses.indexOf(pose) : -1;
+    const range = (field, label, min, max, step, value, fmt) => `
+      <label class="sta2e-ap-vn-range">
+        <span class="sta2e-ap-label">${label}</span>
+        <input type="range" data-pfield="${field}" min="${min}" max="${max}" step="${step}" value="${value}">
+        <output data-pout="${field}">${fmt(value)}</output>
+      </label>`;
+    const pct = (v) => `${Math.round(v * 100)}%`;
+    const controls = pose ? `
+      <div class="sta2e-ap-vn-controls" data-pose="${pose.id}">
+        <div class="sta2e-ap-editor-head">
+          <input type="text" class="sta2e-ap-name" data-pfield="name" value="${_esc(pose.name)}" placeholder="Name this pose (Neutral, Angry…)"
+            data-tooltip="Poses are matched by name across looks, so “Angry” stays “Angry” when the character changes outfit">
+          <div class="sta2e-ap-keys">
+            <button type="button" data-action="ap-pose-default" class="${pose.id === owner.stage?.defaultPoseId ? "is-on" : ""}" data-tooltip="Default pose for this look"><i class="fas fa-star"></i></button>
+            <button type="button" data-action="ap-pose-browse" data-tooltip="Replace art — art library"><i class="fas fa-images"></i></button>
+            <button type="button" data-action="ap-pose-file" data-tooltip="Replace art — file picker"><i class="fas fa-folder-open"></i></button>
+            ${isConvertible(pose.src) ? `<button type="button" data-action="ap-pose-webp" data-tooltip="Convert to WebP"><i class="fas fa-file-zipper"></i></button>` : ""}
+            <button type="button" data-action="ap-pose-up" ${idx <= 0 ? "disabled" : ""} data-tooltip="Move earlier"><i class="fas fa-arrow-left"></i></button>
+            <button type="button" data-action="ap-pose-down" ${idx >= poses.length - 1 ? "disabled" : ""} data-tooltip="Move later"><i class="fas fa-arrow-right"></i></button>
+            <button type="button" data-action="ap-pose-del" class="is-danger" data-tooltip="Delete pose"><i class="fas fa-trash"></i></button>
+          </div>
+        </div>
+        ${range("scale", "Size", 0.2, 3, 0.05, pose.scale, v => `×${Math.round(v * 100) / 100}`)}
+        ${range("offsetX", "Across", -0.5, 0.5, 0.01, pose.offsetX, pct)}
+        ${range("offsetY", "Up", -0.5, 0.5, 0.01, pose.offsetY, pct)}
+        <label class="sta2e-ap-toggle">
+          <input type="checkbox" data-pfield="flip" ${pose.flip ? "checked" : ""}>
+          <span class="sta2e-ap-toggle-track"></span> Mirror
+        </label>
+        <button type="button" data-action="ap-pose-reset" data-tooltip="Size ×1, centred"><i class="fas fa-rotate-left"></i> Reset framing</button>
+      </div>` : "";
+    return `
+      <section class="sta2e-ap-editor sta2e-ap-vn-editor" data-look="${owner.id}">
+        <div class="sta2e-ap-editor-head">
+          <h3 class="sta2e-ap-base-title">${title}</h3>
+          <div class="sta2e-ap-keys">
+            <button type="button" data-action="ap-pose-add" class="is-primary" data-tooltip="Add a pose from the art library"><i class="fas fa-plus"></i> Pose</button>
+            <button type="button" data-action="ap-pose-add-file" data-tooltip="Add a pose from the file picker"><i class="fas fa-folder-open"></i></button>
+            ${copy}
+          </div>
+        </div>
+        <figure class="sta2e-ap-vn-preview" data-pose-drop>
+          <div class="sta2e-ap-vn-floor"></div>
+          ${preview}
+        </figure>
+        ${poses.length ? `<div class="sta2e-ap-vn-strip">${strip}</div>` : ""}
+        ${controls}
+        ${!poses.length && !isBase && this._base.stage?.poses?.length
+          ? `<p class="sta2e-ap-muted">With no poses here, this look shows the Original's on stage.</p>` : ""}
+      </section>`;
+  }
+
+  /** Add a pose with art `src` to `owner`, selecting it. */
+  _addPose(owner, src) {
+    if (!owner || !src) return;
+    owner.stage ??= { poses: [], defaultPoseId: null };
+    const n = owner.stage.poses.length;
+    const pose = normalizePose({ src, name: n ? `Pose ${n + 1}` : "Neutral" });
+    owner.stage.poses.push(pose);
+    this._poseSel = pose.id;
+    this._touch(true);
+  }
+
   // ── Render ─────────────────────────────────────────────────────────────────
 
   async _renderHTML() {
     const body = this._tab === "rules"
       ? this._rulesTab()
-      : `<div class="sta2e-ap-looks">${this._gallery()}${this._editor()}</div>`;
+      : this._tab === "stage"
+        ? `<div class="sta2e-ap-looks is-stage">${this._stageGallery()}${this._stageEditor()}</div>`
+        : `<div class="sta2e-ap-looks">${this._gallery()}${this._editor()}</div>`;
     return `
       <div class="sta2e-ap" style="${getLcCssVars("ap")}">
         ${this._header()}
@@ -618,7 +755,7 @@ class AppearanceManagerApp extends foundry.applications.api.ApplicationV2 {
 
   _replaceHTML(result, element) {
     const content = element.querySelector(".window-content") ?? element;
-    const keep = [".sta2e-ap-grid", ".sta2e-ap-editor", ".sta2e-ap-rules-tab"]
+    const keep = [".sta2e-ap-grid", ".sta2e-ap-editor", ".sta2e-ap-rules-tab", ".sta2e-ap-vn-strip"]
       .map(sel => [sel, content.querySelector(sel)?.scrollTop ?? 0]);
     content.innerHTML = result;
     for (const [sel, top] of keep) {
@@ -652,27 +789,39 @@ class AppearanceManagerApp extends foundry.applications.api.ApplicationV2 {
     return v;
   }
 
+  /** The pose a control belongs to (thumbnails and the controls block carry `data-pose`). */
+  _pose(el) {
+    const id = el?.closest("[data-pose]")?.dataset.pose;
+    const owner = this._look(el);
+    return id ? (owner?.stage?.poses?.find(p => p.id === id) ?? null) : this._selectedPose(owner);
+  }
+
   _onFirstRender(context, options) {
     super._onFirstRender?.(context, options);
     const el = this.element;
     el.addEventListener("click", (ev) => this._onClick(ev));
     el.addEventListener("change", (ev) => this._onChange(ev));
     el.addEventListener("input", (ev) => this._onInput(ev));
+    const dropTarget = (ev) => ev.target.closest(".sta2e-ap-stage, [data-pose-drop]");
     el.addEventListener("dragover", (ev) => {
-      const stage = ev.target.closest(".sta2e-ap-stage");
+      const stage = dropTarget(ev);
       if (!stage) return;
       ev.preventDefault();
       stage.classList.add("is-drop");
     });
-    el.addEventListener("dragleave", (ev) => ev.target.closest(".sta2e-ap-stage")?.classList.remove("is-drop"));
+    el.addEventListener("dragleave", (ev) => dropTarget(ev)?.classList.remove("is-drop"));
     el.addEventListener("drop", async (ev) => {
-      const stage = ev.target.closest(".sta2e-ap-stage");
+      const stage = dropTarget(ev);
       if (!stage) return;
       ev.preventDefault();
       stage.classList.remove("is-drop");
       const path = await _pathFromDrop(ev);
       const look = this._look(stage);
-      if (path && look) { look[stage.dataset.slot] = path; this._touch(true); }
+      if (!path || !look) return;
+      // The stage preview: dropped art becomes a new pose.
+      if (stage.hasAttribute("data-pose-drop")) { this._addPose(look, path); return; }
+      look[stage.dataset.slot] = path;
+      this._touch(true);
     });
   }
 
@@ -685,6 +834,26 @@ class AppearanceManagerApp extends foundry.applications.api.ApplicationV2 {
 
   _onInput(ev) {
     const t = ev.target;
+    if (t.dataset.pfield) {
+      const pose = this._pose(t);
+      if (!pose) return;
+      const f = t.dataset.pfield;
+      if (f === "name") {
+        pose.name = t.value;
+        const label = this.element.querySelector(`[data-pose-name-for="${pose.id}"]`);
+        if (label) label.textContent = t.value || "Unnamed";
+      } else if (f === "flip") {
+        pose.flip = t.checked;
+      } else {
+        pose[f] = Number(t.value);
+        const out = this.element.querySelector(`[data-pout="${f}"]`);
+        if (out) out.textContent = f === "scale" ? `×${Math.round(pose[f] * 100) / 100}` : `${Math.round(pose[f] * 100)}%`;
+      }
+      // Patch the preview in place: re-rendering under a dragged thumb loses it.
+      this.element.querySelector(".sta2e-ap-vn-figure")?.setAttribute("style", _poseVars(pose));
+      this._touch();
+      return;
+    }
     if (t.dataset.field === "tokenName") {
       const look = this._look(t);
       if (look) { look.tokenName = t.value; this._touch(); }
@@ -719,6 +888,22 @@ class AppearanceManagerApp extends foundry.applications.api.ApplicationV2 {
   _onChange(ev) {
     const t = ev.target;
     if (t.dataset.field === "scale") { this._touch(true); return; }   // refresh the card badge
+    if (t.dataset.pfield === "flip") { this._onInput(ev); return; }    // checkboxes fire no input in every browser
+    if (t.hasAttribute("data-stage-copy")) {
+      const owner = this._look(t);
+      const from = t.value === BASE_ID ? this._base : this._lib.looks.find(l => l.id === t.value);
+      if (!owner || !from?.stage?.poses?.length) return;
+      owner.stage ??= { poses: [], defaultPoseId: null };
+      const copies = from.stage.poses.map(p => normalizePose({ ...p, id: newLookId() }));
+      owner.stage.poses.push(...copies);
+      if (!owner.stage.defaultPoseId && from.stage.defaultPoseId) {
+        const i = from.stage.poses.findIndex(p => p.id === from.stage.defaultPoseId);
+        owner.stage.defaultPoseId = copies[i]?.id ?? null;
+      }
+      this._poseSel = copies[0]?.id;
+      this._touch(true);
+      return;
+    }
     const ruleEl = t.closest("[data-rule]");
     if (!ruleEl || !t.dataset.rfield) return;
     const rule = this._lib.rules[Number(ruleEl.dataset.rule)];
@@ -855,6 +1040,62 @@ class AppearanceManagerApp extends foundry.applications.api.ApplicationV2 {
       case "ap-rule-up":   move(lib.rules, ruleIdx, -1); this._touch(true); break;
       case "ap-rule-down": move(lib.rules, ruleIdx, +1); this._touch(true); break;
       case "ap-del-rule":  lib.rules.splice(ruleIdx, 1); this._touch(true); break;
+      // ── Stage poses ──
+      case "ap-pose-select": this._poseSel = btn.dataset.pose; this.render(); break;
+      case "ap-pose-add":
+      case "ap-pose-add-file": {
+        const owner = look;
+        const path = action === "ap-pose-add"
+          ? await pickArt({ slot: "portrait", query: owner?.name || this.actor.name })
+          : await pickImageFile("");
+        if (path) this._addPose(owner, path);
+        break;
+      }
+      case "ap-pose-browse":
+      case "ap-pose-file": {
+        const pose = this._pose(btn);
+        if (!pose) break;
+        const path = action === "ap-pose-browse"
+          ? await pickArt({ slot: "portrait", query: look?.name || this.actor.name })
+          : await pickImageFile(pose.src);
+        if (path) { pose.src = path; this._touch(true); }
+        break;
+      }
+      case "ap-pose-webp": {
+        const pose = this._pose(btn);
+        if (pose) await this._convertToWebp([{ obj: pose, slot: "src" }]);
+        break;
+      }
+      case "ap-pose-default": {
+        const pose = this._pose(btn);
+        if (!pose || !look?.stage) break;
+        look.stage.defaultPoseId = look.stage.defaultPoseId === pose.id ? null : pose.id;
+        this._touch(true);
+        break;
+      }
+      case "ap-pose-up":
+      case "ap-pose-down": {
+        const poses = look?.stage?.poses ?? [];
+        move(poses, poses.indexOf(this._pose(btn)), action === "ap-pose-up" ? -1 : +1);
+        this._touch(true);
+        break;
+      }
+      case "ap-pose-reset": {
+        const pose = this._pose(btn);
+        if (pose) { Object.assign(pose, { scale: 1, offsetX: 0, offsetY: 0 }); this._touch(true); }
+        break;
+      }
+      case "ap-pose-del": {
+        const pose = this._pose(btn);
+        const poses = look?.stage?.poses;
+        if (!pose || !poses) break;
+        const i = poses.indexOf(pose);
+        poses.splice(i, 1);
+        if (look.stage.defaultPoseId === pose.id) look.stage.defaultPoseId = null;
+        this._poseSel = poses[Math.min(i, poses.length - 1)]?.id ?? null;
+        this._touch(true);
+        break;
+      }
       case "ap-cancel":    this._dirty = false; this.close(); break;
       case "ap-save":      await this._save(); break;
     }
@@ -1056,7 +1297,7 @@ class AppearanceManagerApp extends foundry.applications.api.ApplicationV2 {
   }
 
   async _save() {
-    const lib = normalizeLibrary({ ...this._lib, baseMaker: this._base.maker, baseVersions: this._base.versions });
+    const lib = normalizeLibrary({ ...this._lib, baseMaker: this._base.maker, baseVersions: this._base.versions, baseStage: this._base.stage });
     const bad = lib.rules.filter(r => !r.match || !r.lookId);
     if (bad.length) {
       ui.notifications.warn(`${bad.length} automatic look${bad.length === 1 ? " is" : "s are"} missing an item/condition or a look, and will be ignored until completed.`);

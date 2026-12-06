@@ -44,14 +44,14 @@
     <figure><canvas id="cpu"></canvas><figcaption id="cpuCap">CPU</figcaption></figure>
     <figure><canvas id="gpu"></canvas><figcaption id="gpuCap">GPU</figcaption></figure>
     <figure><canvas id="diff"></canvas><figcaption id="diffCap">|difference| × 4</figcaption></figure>
-    <figure><canvas id="live" width="512" height="512"></canvas><figcaption>Live GPU — drag to turn, wheel to move the sun</figcaption></figure>
+    <figure><canvas id="live" width="512" height="512"></canvas><figcaption id="liveCap">Live GPU — drag to turn, wheel to move the sun</figcaption></figure>
   </div>
   <div id="log"></div>
   <div class="gallery" id="gallery"></div>
 </main>
 <script type="module">
 import { renderPlanetPixelsAsync, normalizePlanetRecipe } from "../scripts/planet-generator.js";
-import { bakePlanet } from "../scripts/planet-bake.js";
+import { bakePlanet, bakePlanetProgressive } from "../scripts/planet-bake.js";
 import { PlanetGlRenderer, faceSizeFor } from "../scripts/planet-gl.js";
 
 const PRESETS = {
@@ -120,6 +120,21 @@ async function compare(r, size, opts, targets) {
 }
 let liveRecipe = null, liveYaw = 0, liveLight = 0;
 function drawLive() { if (liveRecipe) liveRenderer.draw(liveRecipe, 512, { ...options(), lightDirection: liveLight, yaw: liveYaw }); }
+// The live view bakes progressively: a 256 preview at once, then 1024.
+let liveAbort = null;
+async function bakeLive(r) {
+  liveAbort?.abort();
+  const controller = liveAbort = new AbortController();
+  liveRecipe = r;
+  const t = performance.now();
+  try {
+    await bakePlanetProgressive(r, {
+      faceSize: 1024, signal: controller.signal,
+      onPreview: bake => { liveRenderer.upload(bake); drawLive(); $("liveCap").textContent = `Live GPU — preview in ${(performance.now() - t).toFixed(0)} ms, sharpening…`; },
+      onProgress: v => { if (v > .15) $("liveCap").textContent = `Live GPU — preview shown, sharpening ${Math.round(v * 100)}%`; },
+    }).then(bake => { liveRenderer.upload(bake); drawLive(); $("liveCap").textContent = `Live GPU — 1024 in ${(performance.now() - t).toFixed(0)} ms. Drag to turn, wheel to move the sun`; });
+  } catch (error) { if (error.name !== "AbortError") log(String(error.stack ?? error)); }
+}
 async function run() {
   $("log").textContent = "";
   const r = recipe(), size = Number($("size").value), opts = options();
@@ -128,7 +143,7 @@ async function run() {
     $("cpuCap").textContent = `CPU ${res.cpuMs.toFixed(0)} ms`;
     $("gpuCap").textContent = `GPU ${res.gpuMs.toFixed(1)} ms (bake face ${res.faceSize})`;
     $("diffCap").textContent = `|difference| × 4 — mean ${(res.mean * 100).toFixed(2)}%`;
-    liveRecipe = r; liveLight = opts.lightDirection; liveRenderer.upload(res.bake); drawLive();
+    liveLight = opts.lightDirection; bakeLive(r);
   } catch (error) { log(String(error.stack ?? error)); console.error(error); }
 }
 let drag = null;

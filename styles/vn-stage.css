@@ -1,0 +1,81 @@
+/* sta2e-toolkit | vn-stage.css
+ *
+ * The Visual Novel Stage overlay (vn-stage.js). A sibling of #board: above
+ * every canvas layer, below Foundry's UI, and never takes the pointer.
+ *
+ * Figure geometry — keep in step with the Appearance Manager's Stage preview
+ * (.sta2e-ap-vn-figure in appearance.css): bottom-anchored at the stage
+ * position plus the pose's offset, 85% of the stage tall × the pose's scale.
+ */
+
+.sta2e-vn-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 450ms ease;
+}
+.sta2e-vn-stage.is-fixed { position: fixed; inset: auto; }
+.sta2e-vn-stage.is-shown { opacity: 1; }
+
+/* Backdrop */
+.sta2e-vn-bg,
+.sta2e-vn-cast { position: absolute; inset: 0; }
+.sta2e-vn-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: none;
+  opacity: 0;
+  transition: opacity 450ms ease;
+}
+.sta2e-vn-layer.is-on { opacity: 1; }
+.sta2e-vn-bg .sta2e-vn-layer { object-fit: cover; }
+.sta2e-vn-stage[data-fit="contain"] .sta2e-vn-bg .sta2e-vn-layer { object-fit: contain; }
+
+/* Figures */
+.sta2e-vn-figure {
+  position: absolute;
+  left: calc((var(--vn-pos, 0.5) + var(--vn-x, 0)) * 100%);
+  bottom: calc(var(--vn-y, 0) * 100%);
+  height: calc(85% * var(--vn-s, 1));
+  aspect-ratio: 1 / 2;
+  transform: translateX(-50%) scaleX(var(--vn-flip, 1));
+  transform-origin: 50% 100%;
+  transition:
+    left 500ms cubic-bezier(0.25, 0.8, 0.35, 1),
+    bottom 300ms ease,
+    height 300ms ease,
+    opacity 450ms ease,
+    translate 450ms ease,
+    filter 300ms ease;
+  filter: drop-shadow(0 10px 24px rgba(0, 0, 0, 0.75));
+}
+.sta2e-vn-figure.is-entering,
+.sta2e-vn-figure.is-leaving { opacity: 0; translate: 0 3%; }
+.sta2e-vn-figure.is-gm-hidden { opacity: 0.4; }
+.sta2e-vn-art { position: absolute; inset: 0; }
+/* The art keeps its own proportions, standing on the figure's bottom edge. */
+.sta2e-vn-art .sta2e-vn-layer {
+  left: 50%;
+  right: auto;
+  width: auto;
+  max-width: none;
+  transform: translateX(-50%);
+  object-fit: contain;
+  object-position: bottom center;
+}
+/* No stage art: the sheet portrait, framed as a card. */
+.sta2e-vn-figure.is-portrait .sta2e-vn-art .sta2e-vn-layer {
+  top: auto;
+  bottom: 0;
+  height: 70%;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  border-radius: 6px;
+  object-fit: cover;
+  object-position: top center;
+  aspect-ratio: 3 / 4;
+}

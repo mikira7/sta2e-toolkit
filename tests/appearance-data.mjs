@@ -11,6 +11,7 @@ import {
   classifyImage, looksFromVisage, nameKey, sameVisual, MODULE, STATE_FLAG,
   normalizeRing, ringUpdates, ringFromToken, normalizeLook, normalizeMimic, actorTraitNames, mayMimic, stateIsDressed,
   storeMimicInLibrary, rebaseVisual, ruleKey, findVersion, matchRules,
+  normalizePose, normalizeStage, stageFor, pickPose, findLook,
 } from '../scripts/appearance-data.js';
 
 const results = [];
@@ -535,6 +536,67 @@ await check('gear: a linked token placed while knocked out in the suit keeps the
 await check('versions: findVersion matches item rules by name key', () => {
   assert.equal(findVersion(vlib.looks[0], { kind: 'item', match: '  ev SUIT ' })?.token, 't/dress-ev.webp');
   assert.equal(findVersion(vlib.looks[1], vrule('status', 'dead')), null);
+});
+
+// ── Stage poses (Visual Novel Stage) ─────────────────────────────────────────
+
+await check('stage: a library with no stage art normalises with no stage keys', () => {
+  const raw = { looks: [{ id: 'a', token: 't' }], rules: [] };
+  const n = normalizeLibrary(raw);
+  assert.equal('baseStage' in n, false);
+  assert.equal('stage' in n.looks[0], false);
+  assert.equal(JSON.stringify(normalizeLibrary(n)), JSON.stringify(n), 'stable round trip');
+  // A stage whose poses all lack art is dropped too.
+  assert.equal('stage' in normalizeLook({ stage: { poses: [{ name: 'x' }] } }), false);
+});
+
+await check('stage: poses clamp framing and keep the default only if it exists', () => {
+  const s = normalizeStage({ poses: [{ id: 'p', src: ' a.webp ', scale: 9, offsetX: -2, flip: true }, { id: 'p', src: 'b' }], defaultPoseId: 'nope' });
+  assert.equal(s.poses[0].src, 'a.webp');
+  assert.equal(s.poses[0].scale, 3);
+  assert.equal(s.poses[0].offsetX, -0.5);
+  assert.equal(s.poses[0].offsetY, 0);
+  assert.equal(s.poses[0].flip, true);
+  assert.notEqual(s.poses[1].id, 'p', 'duplicate id re-rolled');
+  assert.equal(s.defaultPoseId, null);
+  assert.equal(normalizePose({ src: 'x', scale: '' }).scale, 1);
+});
+
+const slib = normalizeLibrary({
+  looks: [
+    { id: 'duty', token: 't/d', stage: { poses: [{ id: 'dn', name: 'Neutral', src: 's/duty-n' }, { id: 'da', name: 'Angry', src: 's/duty-a' }], defaultPoseId: 'dn' } },
+    { id: 'ev', token: 't/ev', stage: { poses: [{ id: 'en', name: 'Neutral', src: 's/ev-n' }, { id: 'ea', name: ' angry ', src: 's/ev-a' }] } },
+    { id: 'ko', token: 't/ko' },
+    { id: 'dead', token: 't/dead', stage: { poses: [{ name: 'Fallen', src: 's/dead' }] } },
+  ],
+  rules: [
+    { kind: 'status', match: 'dead', lookId: 'dead' },
+    { kind: 'status', match: 'unconscious', lookId: 'ko' },
+    { kind: 'item', match: 'EV Suit', lookId: 'ev' },
+  ],
+  baseStage: { poses: [{ name: 'Neutral', src: 's/base' }] },
+});
+
+await check('stage: stageFor takes the rule, then gear, then the chosen look, then the Original', () => {
+  assert.equal(stageFor(slib, normalizeState({}))?.poses[0].src, 's/base');
+  assert.equal(stageFor(slib, normalizeState({ lookId: 'duty' }))?.poses[0].src, 's/duty-n');
+  assert.equal(stageFor(slib, normalizeState({ lookId: 'duty', ruleLookId: 'ev', ruleKey: 'item:ev suit' }))?.poses[0].src, 's/ev-n');
+  assert.equal(stageFor(slib, normalizeState({ lookId: 'duty', ruleLookId: 'dead' }))?.poses[0].src, 's/dead');
+  // A condition look with no stage art leaves the gear's art on stage.
+  assert.equal(stageFor(slib, normalizeState({ lookId: 'duty', ruleLookId: 'ko', gearKey: 'item:ev suit' }))?.poses[0].src, 's/ev-n');
+  // …and with no gear, the chosen look's.
+  assert.equal(stageFor(slib, normalizeState({ lookId: 'duty', ruleLookId: 'ko' }))?.poses[0].src, 's/duty-n');
+  assert.equal(stageFor(normalizeLibrary({}), normalizeState({})), null);
+});
+
+await check('stage: pickPose matches by name, then the default, then the first', () => {
+  const duty = findLook(slib, 'duty').stage;
+  const ev = findLook(slib, 'ev').stage;
+  assert.equal(pickPose(ev, 'ANGRY').src, 's/ev-a', 'name match is trimmed and case-insensitive');
+  assert.equal(pickPose(duty, 'Smiling').src, 's/duty-n', 'unknown name falls back to the default');
+  assert.equal(pickPose(ev, '').src, 's/ev-n', 'no default: the first');
+  assert.equal(pickPose(duty, 'da').src, 's/duty-a', 'an id also matches');
+  assert.equal(pickPose(null, 'x'), null);
 });
 
 let failed = 0;

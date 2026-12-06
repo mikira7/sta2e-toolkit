@@ -6,6 +6,14 @@ export function createMountainLighting(recipe, terrain) {
   const relief = recipe.mountains / 100 * .026;
   const inlandAt = elevation => smooth(terrain.seaLevel + .004, terrain.seaLevel + .045, elevation);
   return {
+    /** The height this lighting marches over and how strongly a ridge's
+     * shadow darkens this point; the GPU renderer traces shadows from these. */
+    occluder(x, y, z, elevation, mountain) {
+      return {
+        height: terrain.mountainAt(x, y, z) * relief * inlandAt(elevation),
+        weight: strength && relief ? smooth(.06, .35, mountain) * inlandAt(elevation) * strength * .52 : 0,
+      };
+    },
     sample(x, y, z, elevation, mountain, light, footprint = 0) {
       const incidence = x * light.x + y * light.y + z * light.z;
       const mask = smooth(.06, .35, mountain) * inlandAt(elevation);

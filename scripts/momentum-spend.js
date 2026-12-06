@@ -437,6 +437,12 @@ function buildSpendPanelHtml(spendCtx, targetTokenId, { isSecondaryAreaTarget = 
       <span style="${labelStyle}">${SECONDARY_TARGET_COST} each</span>
       <strong class="sta2e-spend-area-cost" style="min-width:38px;text-align:center;font-size:11px;color:${LC.primary};font-family:${LC.font};">0</strong>
     </div>
+    <div class="sta2e-spend-row sta2e-spend-row-fixed" data-key="squadExtra"
+      style="display:none;align-items:center;gap:4px;margin-top:2px;"
+      title="Attacking a squad: 2 ${sourceDefault === "threat" ? "Threat" : "Momentum"} for each more member hit (1 with Area). Charged when this damage is applied.">
+      <label class="sta2e-spend-squad-label" style="${labelStyle}flex:1;">Squad Member Hit</label>
+      <strong class="sta2e-spend-squad-cost" style="min-width:38px;text-align:center;font-size:11px;color:${LC.primary};font-family:${LC.font};">0</strong>
+    </div>
     ${rowSlider("extraDamage", `Extra Damage Die${groundMax ? ` (max ${groundMax})` : ""}`, `${extraCost}/die`)}
     ${rowBase("persistent",   `Persistent Rounds`,                                           `${PERSISTENT_ROUND_COST}/round`, 3, showPersistent)}
     <div style="display:flex;align-items:center;justify-content:space-between;margin-top:5px;gap:6px;flex-wrap:wrap;">
@@ -489,8 +495,19 @@ function recomputeSpend(panelEl) {
   // draw on the general buckets first, so they shrink the ceiling.
   // Fixed, non-negotiable costs compete with the slider for the same buckets.
   const areaSecondaryCost = areaSecondaryCostFor(panelEl, blob, q);
+  const squad = squadExtraCostFor(panelEl);
   const otherCost = areaSecondaryCost
+                  + squad.cost
                   + getQty("persistent") * blob.persistentCost;
+
+  const squadRow = panelEl.querySelector('.sta2e-spend-row[data-key="squadExtra"]');
+  if (squadRow) {
+    squadRow.style.display = squad.cost > 0 ? "flex" : "none";
+    const costEl = squadRow.querySelector(".sta2e-spend-squad-cost");
+    if (costEl) costEl.textContent = String(squad.cost);
+    const labelEl = squadRow.querySelector(".sta2e-spend-squad-label");
+    if (labelEl) labelEl.textContent = squad.count > 1 ? `Squad Members Hit × ${squad.count}` : "Squad Member Hit";
+  }
 
   // Reflect the Area cost in the panel so it is never a hidden charge.
   const areaRow = panelEl.querySelector('.sta2e-spend-row[data-key="areaSecondary"]');
@@ -523,6 +540,7 @@ function recomputeSpend(panelEl) {
   const spends = [
     { key: "extraDamage",   qty: getQty("extraDamage"), cost: blob.extraCost,      versatileOk: true },
     { key: "areaSecondary", qty: areaSecondaryCost > 0 ? 1 : 0, cost: areaSecondaryCost, versatileOk: false },
+    { key: "squadExtra",    qty: squad.cost > 0 ? 1 : 0,        cost: squad.cost,        versatileOk: false },
     { key: "persistent",    qty: getQty("persistent"),  cost: blob.persistentCost, versatileOk: false },
   ];
 
@@ -590,6 +608,7 @@ function recomputeSpend(panelEl) {
     insufficient: remaining > 0,
     extraDice,
     areaSecondaryCost,
+    squadExtraCost: squad.cost,
     persistentRounds: spends.find(s => s.key === "persistent").qty,
   };
 }
@@ -618,6 +637,25 @@ function areaSecondaryCostFor(panelEl, blob, qualities) {
   const picked = checked * SECONDARY_TARGET_COST;
   if (qualities.isShip) return picked;
   return picked + Math.max(0, Number(blob.areaSecondaryCost) || 0);
+}
+
+/**
+ * Momentum owed for squad members the hit is carried on to: each ticked
+ * `.sta2e-squad-hit` box costs its own `data-cost` (2, or 1 with Area). A
+ * member also ticked in the Area list is hit (and paid) once, there.
+ */
+function squadExtraCostFor(panelEl) {
+  const controls = siblingControls(panelEl);
+  if (!controls) return { cost: 0, count: 0 };
+  const area = new Set(Array.from(controls.querySelectorAll(".sta2e-main-area-target:checked, .sta2e-ground-area-target:checked"))
+    .map(inp => inp.value));
+  let cost = 0, count = 0;
+  controls.querySelectorAll(".sta2e-squad-hit:checked").forEach(inp => {
+    if (area.has(inp.value)) return;
+    count++;
+    cost += Math.max(1, Number(inp.dataset.cost) || 2);
+  });
+  return { cost, count };
 }
 
 /**
@@ -732,7 +770,7 @@ export function wireSpendPanel(html) {
     // panel, but they drive a real Momentum cost — so the panel has to recompute
     // when they change. Spread/Area toggles clear the list, so watch them too.
     siblingControls(panel)
-      ?.querySelectorAll(".sta2e-main-area-target, .sta2e-main-area-enabled, .sta2e-main-spread-enabled")
+      ?.querySelectorAll(".sta2e-main-area-target, .sta2e-main-area-enabled, .sta2e-main-spread-enabled, .sta2e-squad-hit")
       .forEach(el => el.addEventListener("change", update));
 
     update();

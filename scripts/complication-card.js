@@ -18,9 +18,13 @@
  *              · the weapon malfunctions / its power cell burns out (a
  *                character weapon; one complication),
  *              · breaks another item of the attacker's (one or more
- *                complications each, which become its potency).
+ *                complications each, which become its potency),
+ *              · a squad attack: Defeat one of the squad's members (the
+ *                optional squad rule: a complication hits the whole group,
+ *                or is cancelled by losing a member; one each).
  *   task   — any other confirmed roll with complications (a task, or an attack
- *            that missed). Nothing waits on it; it only offers Break Gear.
+ *            that missed). Nothing waits on it; it offers Break Gear and,
+ *            for a squad's roll, Defeat a Member.
  *
  * State lives in the message flag `complicationCard`; every change is a
  * message update, so all GMs see the same draft and any of them can finish it.
@@ -57,9 +61,14 @@ const ZERO = Object.freeze({ total: 0, boughtOff: 0, unresolved: 0, penalty: 0, 
 
 // ── State ────────────────────────────────────────────────────────────────────
 
+function _defeats(st) {
+  return (st.defeats ?? []).length;
+}
+
 function _used(st) {
   return (Number(st.buyoff) || 0)
     + (st.malfunction ? 1 : 0)
+    + _defeats(st)
     + (st.breaks ?? []).reduce((n, b) => n + (Number(b.comp) || 0), 0);
 }
 
@@ -69,7 +78,8 @@ function _remaining(st) {
 
 /** What the damage step reads — the same shape the old prompt returned. */
 function _result(st) {
-  const resolvedOutright = (st.malfunction ? 1 : 0) + (st.breaks ?? []).reduce((n, b) => n + (Number(b.comp) || 0), 0);
+  const resolvedOutright = (st.malfunction ? 1 : 0) + _defeats(st)
+    + (st.breaks ?? []).reduce((n, b) => n + (Number(b.comp) || 0), 0);
   const total = Math.max(0, (Number(st.total) || 0) - resolvedOutright);
   const boughtOff = Number(st.buyoff) || 0;
   const unresolved = Math.max(0, total - boughtOff);
@@ -92,6 +102,12 @@ function _breakable(actor, st) {
     isDamageable(i) && !isGearDamaged(i) && i.id !== st.weaponId && !taken.has(i.id));
 }
 
+/** Squad members not yet picked to be Defeated. */
+function _defeatable(st) {
+  const taken = new Set((st.defeats ?? []).map(d => d.uuid));
+  return (st.squadMembers ?? []).filter(m => !taken.has(m.uuid));
+}
+
 function _malfunctionAllowed(weapon) {
   return weapon?.type === "characterweapon2e" && !isGearDamaged(weapon);
 }
@@ -104,10 +120,12 @@ function _html(st) {
   if (st.buyoff) lines.push(`${st.buyoff} bought off (${st.buyoff * BUYOFF_COST} Threat)`);
   if (st.malfunction) lines.push(st.malfunction === "burnt" ? "1 — the power cell burns out" : "1 — the weapon malfunctions");
   for (const b of st.breaks ?? []) lines.push(`${b.comp} — ${_esc(b.itemName)} ${b.mode === "burnt" ? "burns out" : "breaks"} (potency ${b.comp})`);
+  for (const d of st.defeats ?? []) lines.push(`1 — ${_esc(d.name)} is Defeated and drops out of the squad`);
   const left = _remaining(st);
+  const squad = (st.squadMembers ?? []).length > 0;
   const leftLine = st.kind === "attack"
-    ? `${left} left — each reduces ${unit} by 1`
-    : `${left} left for the GM to narrate`;
+    ? `${left} left — each reduces ${unit} by 1${squad ? " and hits the whole squad" : ""}`
+    : `${left} left for the GM to narrate${squad ? " — each hits the whole squad" : ""}`;
   const status = st.done
     ? `<div style="font-size:10px;color:${LC.green};font-family:${LC.font};margin-top:4px;">Settled${st.kind === "attack" ? " — the damage card follows" : ""}.</div>`
     : `<div style="font-size:10px;color:${LC.textDim};font-family:${LC.font};margin-top:4px;">Any GM can settle this${st.kind === "attack" ? ` — the damage card waits on Done` : ""}.</div>`;
@@ -136,6 +154,11 @@ function _whisper(extra = []) {
 
 // ── Posting ──────────────────────────────────────────────────────────────────
 
+/** `[{uuid, name}]`, from squad.js `squadDefeatCandidates`. */
+function _members(list) {
+  return Array.from(list ?? []).filter(m => m?.uuid).map(m => ({ uuid: m.uuid, name: String(m.name ?? "") }));
+}
+
 /**
  * Settle an attack's complications on a working card and wait for it. Resolves
  * to `{total, boughtOff, unresolved, penalty, threatSpent, malfunction}` — the
@@ -144,6 +167,7 @@ function _whisper(extra = []) {
  */
 export async function requestComplicationResolution({
   total = 0, attackerIsNpc = false, attackerName = "Attacker", weapon = null, actor = null,
+  squadMembers = [],
 } = {}) {
   const n = Math.max(0, Math.trunc(Number(total)) || 0);
   if (n <= 0) return { ...ZERO };
@@ -160,10 +184,12 @@ export async function requestComplicationResolution({
     malfunctionAllowed: _malfunctionAllowed(weapon),
     energy: isEnergyWeapon(weapon),
     buyoff: 0, malfunction: null, breaks: [],
+    squadMembers: _members(squadMembers), defeats: [],
     waitingUserId: game.user.id,
     done: false,
   };
-  const choices = st.attackerIsNpc || st.malfunctionAllowed || _breakable(owner, st).length > 0;
+  const choices = st.attackerIsNpc || st.malfunctionAllowed || st.squadMembers.length > 0
+    || _breakable(owner, st).length > 0;
   if (!choices) return { total: n, boughtOff: 0, unresolved: n, penalty: n, threatSpent: 0 };
 
   const message = await ChatMessage.create({
@@ -177,7 +203,7 @@ export async function requestComplicationResolution({
 }
 
 /** The task kind: after a confirmed roll that is not a hit. Nothing waits on it. */
-export async function postTaskComplicationCard({ total, actor, attackerName, taskLabel = "" }) {
+export async function postTaskComplicationCard({ total, actor, attackerName, taskLabel = "", squadMembers = [] }) {
   const n = Math.max(0, Math.trunc(Number(total)) || 0);
   if (n <= 0 || !actor) return null;
   const st = {
@@ -185,8 +211,9 @@ export async function postTaskComplicationCard({ total, actor, attackerName, tas
     attackerIsNpc: false, actorUuid: actor.uuid, weaponId: null, weaponName: "", weaponType: null,
     malfunctionAllowed: false, energy: false,
     buyoff: 0, malfunction: null, breaks: [], done: false,
+    squadMembers: _members(squadMembers), defeats: [],
   };
-  if (!_breakable(actor, st).length) return null;
+  if (!_breakable(actor, st).length && !st.squadMembers.length) return null;
   return ChatMessage.create({
     content: _html(st),
     speaker: { alias: "STA2e Toolkit" },
@@ -196,6 +223,11 @@ export async function postTaskComplicationCard({ total, actor, attackerName, tas
 }
 
 // ── Done ─────────────────────────────────────────────────────────────────────
+
+/** Settle a card as its Done key does: spend, break, defeat, then release whoever waits. */
+export async function finishComplicationCard(message) {
+  return _finish(message);
+}
 
 async function _finish(message) {
   // Re-read: another GM may have finished it a moment ago.
@@ -232,6 +264,14 @@ async function _finish(message) {
     const item = actor?.items?.get(b.itemId);
     if (!item || isGearDamaged(item)) continue;
     await toggleGearDamage(item, true, { mode: b.mode, potency: b.comp, complications: b.comp, reason: "a complication" });
+  }
+  if ((st.defeats ?? []).length) {
+    const { defeatSquadMember } = await import("./squad.js");
+    for (const d of st.defeats) {
+      const token = await fromUuid(d.uuid).catch(() => null);
+      if (token) await defeatSquadMember(token).catch(err =>
+        console.warn(`STA2e Toolkit | Defeating ${d.name} failed:`, err));
+    }
   }
 
   st.done = true;
@@ -287,6 +327,20 @@ async function _wire(message, html) {
       <button type="button" data-cc="break" style="${_keyStyle(LC.red)}"><i class="fas fa-screwdriver-wrench"></i> Break</button>
     </div>`);
   }
+  for (const [i, d] of (st0.defeats ?? []).entries()) {
+    rows.push(`<div class="sta2e-repair-row">
+      <span style="color:${LC.text};font-size:10px;flex:1 1 auto;">${_esc(d.name)} — Defeated, 1</span>
+      <button type="button" data-cc="undefeat" data-index="${i}" style="${_keyStyle(LC.textDim)}"><i class="fas fa-xmark"></i></button>
+    </div>`);
+  }
+  const defeatable = _defeatable(st0);
+  if (defeatable.length && left > 0) {
+    rows.push(`<div class="sta2e-repair-row">
+      <select data-cc="defeat-member" style="${_fieldStyle()}">${defeatable.map(m =>
+        `<option value="${_esc(m.uuid)}">${_esc(m.name)}</option>`).join("")}</select>
+      <button type="button" data-cc="defeat" style="${_keyStyle(LC.red)}" data-tooltip="Cancel one complication by losing this member of the squad"><i class="fas fa-user-slash"></i> Defeat</button>
+    </div>`);
+  }
   rows.push(`<div class="sta2e-repair-row">
     <button type="button" data-cc="done" style="${_keyStyle(LC.green)}"><i class="fas fa-check"></i> Done</button>
   </div>`);
@@ -321,6 +375,15 @@ async function _wire(message, html) {
     if (act === "buy+") return edit(st => { if (_remaining(st) > 0) st.buyoff = (st.buyoff || 0) + 1; });
     if (act === "buy-") return edit(st => { st.buyoff = Math.max(0, (st.buyoff || 0) - 1); });
     if (act === "unbreak") return edit(st => { st.breaks.splice(Number(btn.dataset.index), 1); });
+    if (act === "undefeat") return edit(st => { (st.defeats ??= []).splice(Number(btn.dataset.index), 1); });
+    if (act === "defeat") {
+      const uuid = box.querySelector("[data-cc=defeat-member]")?.value;
+      return edit(st => {
+        const m = _defeatable(st).find(x => x.uuid === uuid);
+        if (!m || _remaining(st) < 1) return;
+        st.defeats = [...(st.defeats ?? []), m];
+      });
+    }
     if (act === "break") {
       const [itemId, mode = "broken"] = String(box.querySelector("[data-cc=break-item]")?.value ?? "").split(":");
       const comp = Math.max(1, parseInt(box.querySelector("[data-cc=break-comp]")?.value, 10) || 1);

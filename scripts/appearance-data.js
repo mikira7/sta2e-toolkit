@@ -12,6 +12,10 @@
  *     { looks: [{id, name, token, portrait, scale, versions}],
  *       randomize, defaultLookId, baseVersions,
  *       rules: [{kind: "status"|"item", match, lookId, portrait}] }
+ *   A look may also carry `stage: {poses: [{id, name, src, scale, offsetX,
+ *   offsetY, flip}], defaultPoseId}` — standing art for the Visual Novel
+ *   Stage — and the library `baseStage`, the Original's. Both are omitted
+ *   when empty. `stageFor` picks the layer, `pickPose` the pose.
  *   `versions` (and `baseVersions`, the Original's) are a look's own art for a
  *   rule — `{kind, match, token, portrait, ring, maker}`, keyed to the rule by
  *   `ruleKey`; `ring`/`maker` only when the Token Maker made the token —
@@ -148,9 +152,94 @@ export function findVersion(owner, rule) {
   return owner.versions.find(v => ruleKey(v) === key && (v.token || v.portrait)) ?? null;
 }
 
+// ── Stage poses (Visual Novel Stage) ─────────────────────────────────────────
+
+function _clampNum(v, lo, hi, dflt) {
+  if (v === null || v === undefined || v === "") return dflt;
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : dflt;
+}
+
+/**
+ * One piece of standing art for the visual novel stage. `offsetX` / `offsetY`
+ * are fractions of the stage (so framing survives any screen size), `scale`
+ * multiplies the stage's standard figure height. A pose with no art is dropped.
+ */
+export function normalizePose(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const src = str(raw.src);
+  if (!src) return null;
+  return {
+    id:      str(raw.id) || newLookId(),
+    name:    str(raw.name),
+    src,
+    scale:   _clampNum(raw.scale, 0.2, 3, 1),
+    offsetX: _clampNum(raw.offsetX, -0.5, 0.5, 0),
+    offsetY: _clampNum(raw.offsetY, -0.5, 0.5, 0),
+    flip:    raw.flip === true,
+  };
+}
+
+/**
+ * A look's stage poses, or null when it has none — the caller then OMITS the
+ * key, so a library with no stage art normalises exactly as it did before.
+ */
+export function normalizeStage(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const poses = [];
+  const seen = new Set();
+  for (const p of (Array.isArray(raw.poses) ? raw.poses : []).map(normalizePose)) {
+    if (!p) continue;
+    while (seen.has(p.id)) p.id = newLookId();
+    seen.add(p.id);
+    poses.push(p);
+  }
+  if (!poses.length) return null;
+  const def = str(raw.defaultPoseId);
+  return { poses, defaultPoseId: poses.some(p => p.id === def) ? def : null };
+}
+
+/**
+ * The stage poses a figure shows, following the composition stack: the rule on
+ * top (a condition), the gear rule under it, then the chosen look, then the
+ * Original (`baseStage`). The first layer that HAS poses wins, so a condition
+ * look with no stage art leaves the suit's art on stage. A mimic falls through
+ * to the chosen look: a mimic copies token art, not an actor's stage art.
+ *
+ * @returns {{poses, defaultPoseId}|null}
+ */
+export function stageFor(library, state) {
+  if (!library) return null;
+  const st = state ?? {};
+  const gearRule = st.gearKey ? (library.rules ?? []).find(r => ruleKey(r) === st.gearKey) : null;
+  const layers = [
+    findLook(library, st.ruleLookId)?.stage,
+    gearRule ? findLook(library, gearRule.lookId)?.stage : null,
+    findLook(library, st.lookId)?.stage,
+    library.baseStage,
+  ];
+  return layers.find(s => s?.poses?.length) ?? null;
+}
+
+/**
+ * The pose to show: the one named `wanted` (trimmed, case-insensitive — so
+ * "Angry" stays "Angry" when the EV suit goes on, if the suit has one; a pose
+ * id also matches), else the stage's default, else its first pose.
+ */
+export function pickPose(stage, wanted) {
+  const poses = stage?.poses ?? [];
+  if (!poses.length) return null;
+  const key = nameKey(wanted);
+  if (key) {
+    const hit = poses.find(p => nameKey(p.name) === key) ?? poses.find(p => p.id === str(wanted));
+    if (hit) return hit;
+  }
+  return poses.find(p => p.id === stage.defaultPoseId) ?? poses[0];
+}
+
 export function normalizeLook(raw) {
   const r = raw && typeof raw === "object" ? raw : {};
-  return {
+  const look = {
     id:       str(r.id) || newLookId(),
     name:     str(r.name),
     token:    str(r.token),
@@ -164,6 +253,9 @@ export function normalizeLook(raw) {
     mimicked: r.mimicked === true,
     versions: _versions(r.versions),
   };
+  const stage = normalizeStage(r.stage);
+  if (stage) look.stage = stage;
+  return look;
 }
 
 /**
@@ -206,7 +298,7 @@ export function normalizeLibrary(raw) {
     seen.add(look.id);
   }
   const ids = new Set(looks.map(l => l.id));
-  return {
+  const lib = {
     looks,
     randomize:     r.randomize === true,
     defaultLookId: ids.has(str(r.defaultLookId)) ? str(r.defaultLookId) : null,
@@ -216,6 +308,10 @@ export function normalizeLibrary(raw) {
     // The Original's own versions, used while no look (and no mimic) is on.
     baseVersions:  _versions(r.baseVersions),
   };
+  // The Original's stage poses — omitted when empty, like a look's `stage`.
+  const baseStage = normalizeStage(r.baseStage);
+  if (baseStage) lib.baseStage = baseStage;
+  return lib;
 }
 
 export function normalizeState(raw) {

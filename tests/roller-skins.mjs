@@ -29,6 +29,7 @@ globalThis.game = {
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const { getLcTokens, getActiveLcThemeKey, isEntTheme, isKlingonTheme, isRomulanTheme } = await import('../scripts/lcars-theme.js');
 const skin = await import('../scripts/roller-skin.js');
+const { purchaseLimits } = await import('../scripts/squad-data.js');
 
 // ── Lift the real builder out of npc-roller.js ───────────────────────────────
 // CRLF on a Windows checkout; the markers below are written with \n.
@@ -59,6 +60,7 @@ const context = vm.createContext({
   LC, game: globalThis.game, console, Math, Number, String, Object, Array, JSON,
   getActiveLcThemeKey, isEntTheme, isKlingonTheme, isRomulanTheme,
   isSkinnedRoller: skin.isSkinnedRoller,
+  purchaseLimits,
   _rollResourceProfile: () => ({ usesPlayerPayment: true }),
   isFlightControllerPilotTask: () => false,
   _smallCraftDifficultyMod: () => 1,

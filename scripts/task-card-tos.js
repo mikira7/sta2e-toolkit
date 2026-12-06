@@ -104,7 +104,7 @@ export function renderTosTaskCard(view) {
   } = view;
 
   const {
-    taskLabel, crewDice, shipDice, apAssistDice,
+    taskLabel, crewDice, shipDice, apAssistDice, crewAssistDice,
     pendingAssists, isAssistRoll, assistOfficerName, assistApplied,
     confirmed, groundMode, makeYourOwnLuckSource, crewTarget, succeedAtCost,
   } = rollData;
@@ -129,6 +129,9 @@ export function renderTosTaskCard(view) {
   }
   if ((apAssistDice ?? []).length > 0) {
     blocks.push(`${screenLabel("Helm — Attack Pattern")}${diceRow(apAssistDice, "ap-assist")}`);
+  }
+  if ((crewAssistDice ?? []).length > 0) {
+    blocks.push(`${screenLabel(view.crewAssistHeading ?? "Crew Assist")}${diceRow(crewAssistDice, "crew-assist")}`);
   }
   if ((shipDice ?? []).length > 0) {
     // The ship heading arrives as "Ship · Sys + Dept · (target: 10)".

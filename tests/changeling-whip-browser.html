@@ -1,0 +1,67 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Changeling whip</title>
+<!-- Serve from the module root. Real PIXI 7.4.3 (what Foundry v14 ships); the
+     Foundry pieces the renderer touches are stubbed. Click: hit. Shift-click: miss.
+     ?fallback forces the Graphics fallback. -->
+<style>
+  body { margin: 0; background: #1b1d1f; color: #ccc; font: 13px sans-serif; }
+  #info { position: fixed; top: 8px; left: 8px; }
+</style>
+<script type="importmap">
+{ "imports": { "../scripts/native-weapon-vfx.js": "./changeling-whip-stub.js" } }
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pixi.js/7.4.3/pixi.min.js"></script>
+</head>
+<body>
+<div id="info">Click: hit &nbsp;·&nbsp; Shift-click: miss</div>
+<script type="module">
+const grid = 100;
+const app = new PIXI.Application({ width: 1000, height: 640, background: 0x2a2e2a, antialias: true });
+document.body.appendChild(app.view);
+const floor = new PIXI.Graphics();
+floor.lineStyle(1, 0x3a3f3a);
+for (let x = 0; x <= 1000; x += grid) { floor.moveTo(x, 0); floor.lineTo(x, 640); }
+for (let y = 0; y <= 640; y += grid) { floor.moveTo(0, y); floor.lineTo(1000, y); }
+app.stage.addChild(floor);
+const layer = new PIXI.Container(); layer.sortableChildren = true; app.stage.addChild(layer);
+
+class AbstractBaseShader extends PIXI.Shader {
+  static create(uniforms = {}) {
+    const program = PIXI.Program.from(this._createVertexShader(), this._createFragmentShader());
+    return new this(program, { ...structuredClone(this.defaultUniforms), ...uniforms });
+  }
+}
+const noShader = location.search.includes("fallback");
+globalThis.foundry = noShader ? {} : { canvas: { rendering: { shaders: { AbstractBaseShader } } } };
+globalThis.canvas = { ready: true, app, grid: { size: grid }, scene: { id: "s" } };
+globalThis.__layer = layer;
+globalThis.game = { socket: { emit() {} } };
+// ?t=ms freezes the animation at that moment (for screenshots).
+const frozen = Number(new URLSearchParams(location.search).get("t"));
+if (Number.isFinite(frozen) && location.search.includes("t=")) {
+  let clock = 0; performance.now = () => clock;
+  globalThis.__step = ms => { for (let k = 0; k < ms; k += 16) { clock += 16; app.ticker.update(clock); } };
+  queueMicrotask(() => setTimeout(() => { app.ticker.stop(); __step(frozen); app.render(); }, 50));
+}
+
+function tokenAt(x, y, color) {
+  const g = new PIXI.Graphics();
+  g.beginFill(color).drawCircle(0, 0, grid * 0.45).endFill();
+  g.x = x; g.y = y; app.stage.addChildAt(g, 1);
+  return { center: { x, y }, w: grid, h: grid };
+}
+const attacker = tokenAt(300, 340, 0x8a6a40);
+const defender = tokenAt(560, 300, 0x405a8a);
+const mod = await import("../scripts/changeling-whip-vfx.js");
+app.view.addEventListener("pointerdown", e => {
+  defender.center = { x: e.offsetX, y: e.offsetY };
+  mod.fireChangelingWhipVFX({ subtype: "changeling" }, !e.shiftKey, attacker, [defender]);
+});
+window.__fire = (hit = true) => mod.fireChangelingWhipVFX({ subtype: "changeling" }, hit, attacker, [defender]);
+__fire(true);
+</script>
+</body>
+</html>

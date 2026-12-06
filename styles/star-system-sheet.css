@@ -8,6 +8,7 @@
 }
 
 .sta2e-ss-root {
+  container-type: inline-size;
   height: 100%;
   min-height: 620px;
   display: flex;
@@ -63,133 +64,180 @@
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--ss-primary, #f6a726) 18%, transparent);
 }
 
+/* Header: portrait, name and badges on one line, one toolbar row. */
 .sta2e-ss-header {
   flex: 0 0 auto;
   display: grid;
-  grid-template-columns: 76px minmax(0, 1fr) auto;
+  grid-template-columns: 52px minmax(0, 1fr) auto;
   gap: 10px;
   align-items: center;
-  padding: 10px;
+  padding: 8px 10px;
   border-bottom: 2px solid var(--ss-border, #f6a726);
-  background: linear-gradient(90deg, color-mix(in srgb, var(--ss-primary, #f6a726) 22%, transparent), rgba(255,255,255,0.025));
+  background: linear-gradient(90deg, color-mix(in srgb, var(--ss-primary, #f6a726) 18%, transparent), rgba(255,255,255,0.02));
 }
 
 .sta2e-ss-portrait {
-  width: 72px;
-  height: 72px;
+  width: 52px;
+  height: 52px;
   object-fit: cover;
-  border: 2px solid var(--ss-border, #f6a726);
+  border: 1px solid var(--ss-border, #f6a726);
   background: var(--ss-panel, #050505);
+  cursor: pointer;
 }
 
 .sta2e-ss-title {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
 }
 
-.sta2e-ss-title label,
-.sta2e-ss-grid label > span,
-.sta2e-ss-notes > span {
-  color: var(--ss-text-dim, #b78a20);
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.11em;
-  text-transform: uppercase;
-}
-
-.sta2e-ss-title input {
-  height: 34px;
+.sta2e-ss-root .sta2e-ss-title input {
+  height: 30px;
+  padding: 2px 6px;
+  border-color: transparent;
+  background: transparent;
   color: var(--ss-text-bright, #fff);
-  font-size: 22px;
+  font-size: 20px;
   font-weight: 700;
-  letter-spacing: 0;
+}
+
+.sta2e-ss-root .sta2e-ss-title input:hover,
+.sta2e-ss-root .sta2e-ss-title input:focus {
+  border-color: var(--ss-border-dim, #403000);
+  background: rgba(0, 0, 0, 0.36);
 }
 
 .sta2e-ss-kicker {
-  min-height: 18px;
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: 4px;
+  padding-left: 6px;
 }
 
 .sta2e-ss-kicker span {
   display: inline-flex;
   align-items: center;
-  min-height: 18px;
-  padding: 2px 6px;
+  min-height: 16px;
+  padding: 1px 6px;
   border: 1px solid var(--ss-border-dim, #403000);
   background: rgba(255, 255, 255, 0.035);
   color: var(--ss-tertiary, #f2c77a);
-  font-size: 10px;
+  font-size: 9.5px;
   text-transform: uppercase;
   letter-spacing: 0.07em;
 }
 
-.sta2e-ss-actions {
+.sta2e-ss-toolbar {
   display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.sta2e-ss-force-habitable {
-  display: inline-flex;
   align-items: center;
-  gap: 5px;
-  min-width: 92px;
-  min-height: 26px;
-  padding: 4px 6px;
-  border: 1px solid var(--ss-border-dim, #403000);
-  background: rgba(255, 255, 255, 0.035);
-  color: var(--ss-tertiary, #f2c77a);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  gap: 4px;
 }
 
-.sta2e-ss-force-habitable input {
-  flex: 0 0 auto;
-  width: 14px;
-  height: 14px;
-  margin: 0;
-  accent-color: var(--ss-primary, #f6a726);
-}
-
-.sta2e-ss-actions button,
+.sta2e-ss-toolbar > button,
+.sta2e-ss-more > summary,
 .sta2e-ss-list-head button,
-.sta2e-ss-row button,
-.sta2e-ss-moon-head button,
-.sta2e-ss-world-actions button {
+.sta2e-ss-card-actions button,
+.sta2e-ss-row button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
-  min-height: 26px;
-  border: 1px solid var(--ss-border, #f6a726);
+  width: 28px;
+  height: 28px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--ss-border-dim, #403000);
   border-radius: 2px;
-  background: color-mix(in srgb, var(--ss-primary, #f6a726) 10%, transparent);
+  background: color-mix(in srgb, var(--ss-primary, #f6a726) 8%, transparent);
   color: var(--ss-primary, #f6a726);
   cursor: pointer;
   font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  list-style: none;
+}
+
+.sta2e-ss-toolbar > button:hover,
+.sta2e-ss-more > summary:hover,
+.sta2e-ss-more[open] > summary,
+.sta2e-ss-list-head button:hover,
+.sta2e-ss-card-actions button:hover,
+.sta2e-ss-row button:hover {
+  border-color: var(--ss-border, #f6a726);
+  background: color-mix(in srgb, var(--ss-primary, #f6a726) 22%, transparent);
+  color: var(--ss-text-bright, #fff);
+}
+
+.sta2e-ss-toolbar > .sta2e-ss-save {
+  width: auto;
+  padding: 0 10px;
+  margin-left: 4px;
+  border-color: var(--ss-border, #f6a726);
+  background: var(--ss-primary, #f6a726);
+  color: #000;
   font-size: 10px;
   font-weight: 700;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
 }
 
-.sta2e-ss-actions button {
-  min-width: 92px;
-  padding: 5px 8px;
+.sta2e-ss-toolbar > .sta2e-ss-save:hover { background: var(--ss-text-bright, #fff); color: #000; }
+
+.sta2e-ss-more { position: relative; }
+.sta2e-ss-more > summary::-webkit-details-marker { display: none; }
+.sta2e-ss-more > summary::marker { content: ""; }
+
+.sta2e-ss-more-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 5;
+  min-width: 210px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px;
+  border: 1px solid var(--ss-border, #f6a726);
+  background: var(--ss-panel, #050505);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.6);
 }
 
-.sta2e-ss-actions button:hover,
-.sta2e-ss-list-head button:hover,
-.sta2e-ss-moon-head button:hover,
-.sta2e-ss-row button:hover {
-  background: color-mix(in srgb, var(--ss-primary, #f6a726) 20%, transparent);
+.sta2e-ss-more-menu > button,
+.sta2e-ss-force-habitable {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 28px;
+  margin: 0;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--ss-text, #f6c36d);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sta2e-ss-more-menu > button:hover,
+.sta2e-ss-force-habitable:hover {
+  background: color-mix(in srgb, var(--ss-primary, #f6a726) 16%, transparent);
   color: var(--ss-text-bright, #fff);
+}
+
+.sta2e-ss-more-menu > button i { width: 14px; text-align: center; color: var(--ss-primary, #f6a726); }
+
+.sta2e-ss-root .sta2e-ss-force-habitable input {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--ss-primary, #f6a726);
 }
 
 .sta2e-ss-tabs {
@@ -237,20 +285,65 @@
   padding: 10px;
 }
 
-.sta2e-ss-grid {
+/* Overview: three labelled groups of label-left rows. */
+.sta2e-ss-groups {
   display: grid;
-  gap: 9px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
 }
 
-.sta2e-ss-grid--overview {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-
-.sta2e-ss-grid label,
-.sta2e-ss-notes {
+.sta2e-ss-group {
   min-width: 0;
   display: flex;
   flex-direction: column;
+  gap: 5px;
+  margin: 0;
+  padding: 8px 10px 10px;
+  border: 1px solid var(--ss-border-dim, #403000);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.sta2e-ss-group--wide {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 16px;
+}
+
+.sta2e-ss-group legend {
+  padding: 0 5px;
+  color: var(--ss-primary, #f6a726);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.sta2e-ss-field {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+
+.sta2e-ss-field > span,
+.sta2e-ss-fields label > span,
+.sta2e-ss-notes > span {
+  color: var(--ss-text-dim, #b78a20);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.sta2e-ss-field > input,
+.sta2e-ss-field > select { width: 100%; }
+
+.sta2e-ss-xyz {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 4px;
 }
 
@@ -259,45 +352,163 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 8px;
-  padding-bottom: 6px;
+  margin-bottom: 6px;
+  padding-bottom: 4px;
   border-bottom: 1px solid var(--ss-border-dim, #403000);
 }
 
-.sta2e-ss-list-head--sub {
-  margin-top: 12px;
-}
-
-.sta2e-ss-list-head h3 {
+.sta2e-ss-list-head h3,
+.sta2e-ss-list-head h4 {
   margin: 0;
+  border: 0;
   color: var(--ss-primary, #f6a726);
-  font-size: 13px;
+  font-size: 12px;
+  font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.09em;
+  letter-spacing: 0.1em;
 }
 
-.sta2e-ss-list-head button,
-.sta2e-ss-moon-head button,
-.sta2e-ss-row button,
-.sta2e-ss-world-actions button {
-  width: 28px;
-  height: 26px;
-  padding: 0;
+.sta2e-ss-list-head--sub {
+  margin-top: 8px;
+  border-bottom-style: dashed;
 }
 
-.sta2e-ss-world-actions {
+.sta2e-ss-list-head--sub h4 { font-size: 10.5px; color: var(--ss-text-dim, #b78a20); }
+.sta2e-ss-list-head--sub button { width: 24px; height: 24px; font-size: 11px; }
+
+/* Stars, worlds and moons: collapsible cards. */
+.sta2e-ss-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sta2e-ss-card {
+  min-width: 0;
+  border: 1px solid var(--ss-border-dim, #403000);
+  background: rgba(255, 255, 255, 0.022);
+}
+
+.sta2e-ss-card[open] {
+  border-color: color-mix(in srgb, var(--ss-primary, #f6a726) 55%, var(--ss-border-dim, #403000));
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.sta2e-ss-card-head {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 7px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.sta2e-ss-card-head::-webkit-details-marker { display: none; }
+.sta2e-ss-card-head::marker { content: ""; }
+.sta2e-ss-card-head:hover { background: color-mix(in srgb, var(--ss-primary, #f6a726) 8%, transparent); }
+
+.sta2e-ss-thumb {
+  width: 34px;
+  height: 34px;
+  display: block;
+  overflow: hidden;
+  border: 1px solid var(--ss-border-dim, #403000);
+  background: radial-gradient(circle at 35% 35%, #2a2116, #050505 70%);
+}
+
+.sta2e-ss-thumb--round { border-radius: 50%; }
+
+.sta2e-ss-thumb img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  border: 0;
+  object-fit: cover;
+}
+
+.sta2e-ss-card-title {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.sta2e-ss-card-title strong {
+  overflow: hidden;
+  color: var(--ss-text-bright, #fff);
+  font-size: 13px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.sta2e-ss-card-title strong::before {
+  content: "▸";
+  display: inline-block;
+  width: 12px;
+  color: var(--ss-primary, #f6a726);
+  font-size: 10px;
+  transition: transform 120ms;
+}
+
+.sta2e-ss-card[open] > .sta2e-ss-card-head .sta2e-ss-card-title strong::before { transform: rotate(90deg); }
+
+.sta2e-ss-card-title small {
+  overflow: hidden;
+  padding-left: 12px;
+  color: var(--ss-text-dim, #b78a20);
+  font-size: 11px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.sta2e-ss-card-actions {
   display: flex;
   gap: 3px;
   align-items: center;
-  justify-content: flex-end;
-  flex-wrap: wrap;
 }
 
-.sta2e-ss-world-actions button[data-ss-action="planet-scene"],
-.sta2e-ss-world-actions button[data-ss-action="planet-viewscreen"] {
-  width: auto;
-  padding: 0 7px;
+.sta2e-ss-card-actions button { width: 26px; height: 26px; font-size: 11px; }
+
+.sta2e-ss-fields {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px 8px;
+  padding: 6px 10px 10px;
+  border-top: 1px solid var(--ss-border-dim, #403000);
 }
+
+.sta2e-ss-fields label {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.sta2e-ss-fields label > input,
+.sta2e-ss-fields label > select { width: 100%; }
+
+.sta2e-ss-fields .sta2e-ss-wide { grid-column: span 2; }
+.sta2e-ss-fields .sta2e-ss-full { grid-column: 1 / -1; }
+
+.sta2e-ss-fields .sta2e-ss-viewscreen {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  align-items: end;
+  gap: 3px 6px;
+}
+
+.sta2e-ss-fields .sta2e-ss-viewscreen > span:first-child { grid-column: 1 / -1; }
+.sta2e-ss-fields .sta2e-ss-viewscreen .sta2e-ss-thumb { width: 28px; height: 28px; }
+
+.sta2e-ss-moons {
+  padding: 0 10px 10px;
+}
+
+.sta2e-ss-moons .sta2e-ss-card { margin-top: 5px; background: rgba(246, 167, 38, 0.03); }
+.sta2e-ss-moons .sta2e-ss-thumb { width: 28px; height: 28px; }
+.sta2e-ss-moons .sta2e-ss-card-head { grid-template-columns: 28px minmax(0, 1fr) auto; padding: 4px 6px; }
+.sta2e-ss-moons .sta2e-ss-card-title strong { font-size: 12px; }
 
 .sta2e-planet-view .sta2e-planet-options {
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -306,111 +517,9 @@
 .sta2e-planet-view label > select, .sta2e-planet-view label > input { width: 100%; min-width: 0; }
 .sta2e-planet-view output { margin-left: auto; }
 
-.sta2e-ss-world-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.sta2e-ss-world-block {
-  min-width: 0;
-  padding: 8px;
-  border: 1px solid var(--ss-border-dim, #403000);
-  background: rgba(255, 255, 255, 0.025);
-}
-
-.sta2e-ss-world-block-head,
-.sta2e-ss-moon-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
-  margin-bottom: 7px;
-}
-
-.sta2e-ss-world-block-head h4,
-.sta2e-ss-moon-head h5 {
-  min-width: 0;
-  margin: 0;
-  color: var(--ss-primary, #f6a726);
-  font-size: 12px;
-  font-weight: 800;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  overflow-wrap: anywhere;
-}
-
-.sta2e-ss-world-grid,
-.sta2e-ss-moon-row {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(124px, 1fr));
-  gap: 6px;
-  align-items: end;
-}
-
-.sta2e-ss-world-grid label,
-.sta2e-ss-moon-row label {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.sta2e-ss-world-grid label > span,
-.sta2e-ss-moon-row label > span {
-  color: var(--ss-text-dim, #b78a20);
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.sta2e-ss-image-field {
-  min-width: 0;
-  display: grid !important;
-  grid-template-columns: 30px minmax(0, 1fr);
-  gap: 4px !important;
-  align-items: end;
-}
-
-.sta2e-ss-image-field > span {
-  grid-column: 1 / -1;
-}
-
-.sta2e-ss-image-field img {
-  width: 28px;
-  height: 28px;
-  border: 1px solid var(--ss-border-dim, #403000);
-  background: #000000;
-  object-fit: cover;
-}
-
-.sta2e-ss-image-field input {
-  min-width: 0;
-}
-
-.sta2e-ss-world-field--wide,
-.sta2e-ss-moon-field--wide {
-  grid-column: span 2;
-}
-
-.sta2e-ss-moon-head {
-  margin-top: 10px;
-  padding-top: 8px;
-  border-top: 1px solid var(--ss-border-dim, #403000);
-}
-
-.sta2e-ss-moon-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.sta2e-ss-moon-row {
-  padding: 7px;
-  border: 1px solid color-mix(in srgb, var(--ss-border-dim, #403000) 80%, transparent);
-  background: rgba(246, 167, 38, 0.045);
+@container (max-width: 640px) {
+  .sta2e-ss-groups, .sta2e-ss-group--wide { grid-template-columns: minmax(0, 1fr); }
+  .sta2e-ss-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 .sta2e-ss-table {
@@ -425,14 +534,7 @@
   align-items: center;
 }
 
-.sta2e-ss-table--worlds .sta2e-ss-row {
-  grid-template-columns: 48px 118px 130px 172px 166px 120px 58px 210px 70px 116px 116px 72px 190px 158px;
-  min-width: 1749px;
-}
 
-.sta2e-ss-table--stars .sta2e-ss-row {
-  grid-template-columns: 96px 104px 48px 62px 130px 70px 70px 100px minmax(150px, 0.8fr) minmax(200px, 1fr) 58px;
-}
 
 .sta2e-ss-table--features .sta2e-ss-row,
 .sta2e-ss-table--hazards .sta2e-ss-row {
@@ -1254,9 +1356,6 @@
 .sta2e-planet-generator select { flex: 1; min-width: 0; }
 .sta2e-planet-generator [data-planet-preview] { text-align: center; background: #050912; border-radius: 8px; }
 .sta2e-planet-generator canvas { width: 256px; height: auto; max-width: 100%; }
-.sta2e-planet-previews { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-.sta2e-planet-previews figure { margin: 0; text-align: center; }
-.sta2e-planet-previews figcaption { padding-top: 5px; font-size: 12px; }
 .sta2e-planet-generator p { margin: 0; font-size: 12px; }
 
 .sta2e-ss-scene-dialog h4 {

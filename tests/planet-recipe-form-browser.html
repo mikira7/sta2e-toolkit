@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Planet recipe form — round trip</title>
+<!-- Serve from the module root. Loads recipes into the shared planet controls
+     (planet-recipe-form.js) with setRecipe and reads them back; every field
+     must survive, which is what makes Planet Studio packs import losslessly.
+     Prints PASS or the mismatching fields; window.__result holds the same. -->
+<style>body { background: #0b0d12; color: #d8dde8; font: 14px system-ui; padding: 16px; } #form { display: none; }</style>
+</head>
+<body>
+<pre id="out">Running…</pre>
+<div id="form"></div>
+<script type="module">
+import { normalizePlanetRecipe } from "../scripts/planet-generator.js";
+import { planetRecipeFormHtml, wirePlanetRecipeForm } from "../scripts/planet-recipe-form.js";
+const recipes = [
+  { style: "terrestrial", seed: "a1", cities: 40, cityStyle: "grid", rivers: 70, clouds: 60, hurricanes: 3, mountains: 80, crustPlates: "active", atmosphereColor: "#ff8800" },
+  { style: "terrestrial", seed: "plants", plantLife: "star", hostStar: "M", biomeDetail: 80 },
+  { style: "ocean", seed: "plants2", plantLife: "star", hostStar: "F" },
+  { style: "ocean", seed: "a2", palette: "natural", customColors: true, colors: { surfaceLow: "#112233", surfaceHigh: "#445566", rock: "#778899", mineral: "#aabbcc", ocean: "#ddeeff", cloud: "#010203", ice: "#040506", city: "#070809" } },
+  { style: "desert", seed: "a3", texture: "salt", desertDetail: 30, craterDensity: 45, fissureDensity: 20, giantImpactBasin: 80, lavaBeds: 50, mineralVariation: 60 },
+  { style: "gas", seed: "a4", texture: "hot", customColors: true, gasColors: ["#110000", "#aa2200", "#ffcc00", "#ffffff"], rings: true, ringStyle: "narrow", ringDensity: 40, ringColor: "#336699", axialTilt: 33.5 },
+  { style: "greenhouse", seed: "a5", texture: "toxic", envelopeRelief: 20, envelopeStorms: 90 },
+  { style: "volcanic", seed: "a6", texture: "fissures", volcanicDetail: 40, lavaGlow: 90, superVolcanoes: 60, toxicClouds: 30, clouds: 40 },
+  { style: "primordial", seed: "a9", texture: "developing" },
+  { style: "star", seed: "a7", texture: "M", stellarFlares: 80, lensFlare: 0, resolution: 4096 },
+  { style: "asteroid", seed: "a10", texture: "metallic" },
+  { style: "barren", seed: "a8", texture: "frozen", craterDensity: 90, nightBrightness: 12, phaseAngle: 140 },
+];
+const root = document.getElementById("form");
+const start = normalizePlanetRecipe({ style: "terrestrial", seed: "start" });
+root.innerHTML = planetRecipeFormHtml(start);
+const form = wirePlanetRecipeForm(root, { initial: start });
+const mismatches = [];
+for (const r of recipes) {
+  const expected = normalizePlanetRecipe(r);
+  form.setRecipe(r);
+  const got = form.read();
+  for (const k of Object.keys(expected)) if (JSON.stringify(expected[k]) !== JSON.stringify(got[k])) mismatches.push(`${r.style}.${k}: ${JSON.stringify(expected[k])} vs ${JSON.stringify(got[k])}`);
+}
+window.__result = { pass: !mismatches.length, mismatches };
+document.getElementById("out").textContent = mismatches.length ? `FAIL\n${mismatches.join("\n")}` : `PASS: ${recipes.length} recipes survive the form round trip.`;
+</script>
+</body>
+</html>

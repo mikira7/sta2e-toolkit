@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Planet Studio (dev)</title>
+<!-- Development shell for Planet Studio (scripts/planet-studio.js), for
+     working on it outside a world. Serve the module folder and open this page;
+     it does NOT work from Foundry, which serves module .html files as plain
+     text. In Foundry the studio is a window (planet-studio-app.js): the star
+     system sheet's Planet Studio button, or game.sta2eToolkit.openPlanetStudio(). -->
+<link rel="stylesheet" href="../../styles/planet-studio.css">
+<style>html, body { margin: 0; height: 100%; background: #07090e; } #studio { height: 100vh; }</style>
+</head>
+<body>
+<div id="studio"></div>
+<script type="module">
+import { mountPlanetStudio } from "../../scripts/planet-studio.js";
+import { makePlanetPack, parsePlanetPack } from "../../scripts/planet-pack.js";
+const KEY = "sta2e-planet-studio-pack";
+let draft = { name: "Planet pack", bodies: [] };
+try { const raw = localStorage.getItem(KEY); if (raw) draft = parsePlanetPack(raw); } catch { /* none */ }
+window.__planetStudio = mountPlanetStudio(document.getElementById("studio"), {
+  mode: "pack", name: draft.name, bodies: draft.bodies,
+  persist: pack => { try { localStorage.setItem(KEY, JSON.stringify(makePlanetPack(pack.bodies, { name: pack.name }))); } catch { /* storage refused */ } },
+});
+</script>
+</body>
+</html>

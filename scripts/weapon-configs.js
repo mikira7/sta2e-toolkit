@@ -47,6 +47,7 @@ import {
 import { stampHullDecal } from "./hull-decals.js";
 import { fireGroundMeleeVFX } from "./ground-melee-vfx.js";
 import { fireGroundGooVFX } from "./ground-goo-vfx.js";
+import { fireChangelingWhipVFX, isChangelingWhipWeapon } from "./changeling-whip-vfx.js";
 import { personalShieldStopPoint, playPersonalShieldHits } from "./personal-shield-vfx.js";
 // scene-warp.js is deliberately import-free so it can be consulted from here
 // without closing a cycle — see its header.
@@ -1157,6 +1158,8 @@ export function resolveGroundWeaponConfig(item) {
     const compactName = name.replace(/[^a-z]/g, "");
     const subtype = isNervePinchWeapon(item)
       ? "nerve-pinch"
+      : isChangelingWhipWeapon(item)
+      ? "changeling"
       : isUnarmedWeapon(item)
       ? "unarmed"
       : compactName.includes("batleth")
@@ -1176,7 +1179,7 @@ export function resolveGroundWeaponConfig(item) {
       name: item.name, type: `melee-${subtype}`, subtype, color: "white",
       get useClassicMelee() { return subtype !== "nerve-pinch" && !!(animOverride("groundWeapons", "melee", "animHit")
         || animOverride("groundWeapons", "melee", "animImpact")); },
-      get effect()    { return meleeEffect(subtype === "nerve-pinch" ? "unarmed" : subtype); },
+      get effect()    { return meleeEffect(subtype === "nerve-pinch" || subtype === "changeling" ? "unarmed" : subtype); },
       get impact()    { return animOverride("groundWeapons", "melee", "animImpact") ?? groundCrackEffect(); },
       get sound()     { return snd("sndGroundMeleeHit"); },
       get missSound() { return snd("sndGroundMeleeMiss"); },
@@ -3643,6 +3646,7 @@ export async function fireWeapon(config, isHit, token, targets, { spreadDeclared
   );
   const selectedEmitter = await prepareShipEmitterFacing(config, token, targets, weapon);
 
+  if (await fireChangelingWhipVFX(config, isHit, token, targets)) return;
   if (await fireGroundMeleeVFX(config, isHit, token, targets)) return;
   if (await fireGroundGooVFX(config, isHit, token, targets, {deadly:useStun === false})) return;
 
@@ -3718,6 +3722,7 @@ export async function fireWeapon(config, isHit, token, targets, { spreadDeclared
     case "melee-unarmed":
     case "melee-nerve-pinch":
     case "melee-ushaan":
+    case "melee-changeling":
       await fireMelee(config, isHit, token, targets);
       break;
     case "grenade":

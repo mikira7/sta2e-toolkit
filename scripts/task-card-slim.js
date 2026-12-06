@@ -93,7 +93,7 @@ export function renderSlimTaskCard(view) {
   } = view;
 
   const {
-    taskLabel, crewDice, shipDice, apAssistDice,
+    taskLabel, crewDice, shipDice, apAssistDice, crewAssistDice,
     pendingAssists, isAssistRoll, assistOfficerName, assistApplied,
     confirmed, groundMode, makeYourOwnLuckSource, crewTarget,
   } = rollData;
@@ -150,6 +150,10 @@ export function renderSlimTaskCard(view) {
 
   ${(apAssistDice ?? []).length > 0
     ? diceLine("Helm — Attack Pattern", diceRow(apAssistDice, "ap-assist", dieOpts))
+    : ""}
+
+  ${(crewAssistDice ?? []).length > 0
+    ? diceLine(view.crewAssistHeading ?? "Crew Assist", diceRow(crewAssistDice, "crew-assist", dieOpts))
     : ""}
 
   ${(shipDice ?? []).length > 0

@@ -14,6 +14,7 @@ import { openNpcRoller } from "./npc-roller.js";
 import { adjustPool, readPool } from "./pool-service.js";
 import { completeGearRepairFromTask } from "./gear-damage-ui.js";
 import { getActorTraitRecords, getSceneTraitRecords, traitDescriptionText, traitSpendPool } from "./trait-service.js";
+import { squadImpactBonus } from "./squad-data.js";
 
 const MODULE = "sta2e-toolkit";
 const EXTENDED_TASK_FOLDER = "Extended Tasks";
@@ -1732,7 +1733,7 @@ function uniqueCoordinatedEffortAssists(result = {}) {
     .filter(actor => actorHasTalent(actor, "Coordinated Efforts"));
 }
 
-function extendedTalentImpactBenefits(actor, taskData, passed, result = {}) {
+export function extendedTalentImpactBenefits(actor, taskData, passed, result = {}) {
   if (!passed || !actor) return { impactBonus: 0, ignoreResistance: false, extraWorkCost: 2, notes: [] };
   const attrKey = result.officerAttrKey ?? result.rollData?.officerAttrKey ?? result.state?.officerAttrKey ?? taskData.attrKey ?? "";
   const discKey = result.officerDiscKey ?? result.rollData?.officerDiscKey ?? result.state?.officerDiscKey ?? taskData.discKey ?? "";
@@ -1760,6 +1761,15 @@ function extendedTalentImpactBenefits(actor, taskData, passed, result = {}) {
   if (selected.surgerySavant && actorHasTalent(actor, "Surgery Savant")) {
     impactBonus += 1;
     notes.push({ name: "Surgery Savant", text: "+1 Impact" });
+  }
+  const squad = result.squad ?? result.rollData?.squadRoll ?? null;
+  const squadImpact = squad ? squadImpactBonus(squad.size, squad.kind) : 0;
+  if (squadImpact > 0) {
+    impactBonus += squadImpact;
+    notes.push({
+      name: squad.kind === "ship" ? "Squadron" : "Squad",
+      text: `+${squadImpact} Impact (${squad.size} ${squad.kind === "ship" ? "ships" : "NPCs"})`,
+    });
   }
   const coordinated = uniqueCoordinatedEffortAssists(result);
   if (coordinated.length) {
@@ -1889,6 +1899,8 @@ export async function handleExtendedTaskRollResult(taskData, result = {}) {
       meticulousUsed: !!(result.state?.meticulousUsed ?? result.rollData?.meticulousUsed),
       percussiveMaintenanceUsed: !!(result.state?.percussiveMaintenanceUsed ?? result.rollData?.percussiveMaintenanceUsed),
       namedAssistDice: result.state?.namedAssistDice ?? result.rollData?.namedAssistDice ?? [],
+      // A roll made as a squad (npc-roller.js `squadRoll`) adds Impact.
+      squad: result.state?.squadRoll ?? result.rollData?.squadRoll ?? null,
       rollData: result.rollData ?? null,
     },
     momentumWork: 0,

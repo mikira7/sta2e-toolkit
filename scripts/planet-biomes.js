@@ -29,7 +29,7 @@ export function createPlanetBiomes(recipe, terrain, colors) {
     const rain = fbm(x * 5.2 + 91, y * 5.2 + 29, z * 5.2 + 53, 3);
     const regionalRain = fbm(x * 2.3 + 13, y * 2.3 + 67, z * 2.3 + 31, 3);
     const dryBelt = smooth(.12, .36, latitude) * (1 - smooth(.52, .72, latitude));
-    const humidity = clamp(.62 + (rain - .5) * 1.6 + (regionalRain - .5) * 1.5 - dryBelt * .38 - altitude * .28);
+    const humidity = clamp(.62 + (rain - .5) * 1.6 + (regionalRain - .5) * 1.5 - dryBelt * .38 - altitude * .28 - (terrain.paint?.arid?.(x, y, z) ?? 0) * .9);
     const cold = smooth(.53, .88, latitude + altitude * .6);
     const alpine = smooth(.07, .50, mountain) * .88;
     const desert = (1 - smooth(.20, .48, humidity)) * (1 - cold) * (1 - alpine);

@@ -82,6 +82,22 @@ Bonus Momentum has the same shape of trap: it is summed independently in `npc-ro
 
 **Combat tracker.** `addManifestOfficersToCombat` (main.js) adds a tokenless, actor-only "Officer (Station)" combatant per manifest officer. It runs when a ship joins combat (`createCombatant`) **and** whenever the ship's `crewManifest` flag changes while it is already in a combat — `updateActor` for linked ships, `updateToken` for unlinked — on the active GM only, so one hook covers all three editors. A moved officer's combatant is renamed; a **replaced officer is deliberately left in the tracker**, since deleting a combatant mid-round would disturb the sequence `initiative-order.js` keeps. Covered by [tests/crew-manifest.mjs](tests/crew-manifest.mjs).
 
+### Squads
+
+The optional squad rule (world setting `squadRules`, off by default), for tokens as well as for the system's single-actor Squad / Squadron traits. Minor NPCs, or NPC ships, **from the same base actor** form a squad from the toolkit arrowhead's **Squad** section ([squad-hud.js](scripts/squad-hud.js)), which stamps the token flag `squad` (a random id). The rules are [squad-data.js](scripts/squad-data.js), a leaf with **no imports**; membership, who takes part and forming are [squad.js](scripts/squad.js). Covered by [tests/squad-data.mjs](tests/squad-data.mjs), [tests/squad.mjs](tests/squad.mjs), [tests/squad-initiative.mjs](tests/squad-initiative.mjs), [tests/complication-squad.mjs](tests/complication-squad.mjs), [tests/squad-impact.mjs](tests/squad-impact.mjs) and [tests/squad-card.mjs](tests/squad-card.mjs). Nine things it rests on:
+
+- **`getSquadAttack(token, {weapon|weaponName, targets})` is the one answer** to "who rolls with this token and what does it add". Every member that is not down takes part — the leader's 2d20 plus one assist die per other member, so a squad of 3 rolls 4 dice before any bought die. A squadron's leader keeps its own ship assist die as on any NPC ship roll; only the leader's ship assists, and each other ship adds just its one assist die (a squadron of 3 rolls 2d20 + ship die + 2 = 5). Weapons and range are deliberately ignored (an earlier range / same-weapon filter silently cost dice). Down is `isOutOfAction`: ground stun / dying / dead / unconscious, a ship's `shipStatus` (or condition) Disabled / Destroyed (the **token's** flag only, as `CombatHUD.getShipStatus` reads it — an unlinked token's synthetic actor inherits the base actor's flags, so a status left on the sidebar actor downed every copy dropped from it), defeated in the tracker, or the `squadDefeated` flag; a downed leader makes no squad roll. The roller re-reads it in `_doRoll` (`_squadTokenId`), so a member downed while the dialog was open drops out. It falls back to the ground Squad trait. A ship's Squadron trait is left out, because `_squadronDamageBonus` already adds it in the damage breakdown. The assist dice ride in `crewAssistDice` (marked `squad`), and the Working Results card shows them as their own Squad / Squadron Assist block in the classic card and every skin (`crewAssistHeading` on the skin view, pool key `crew-assist`, which no reroll lists as eligible; covered by [tests/squad-card.mjs](tests/squad-card.mjs)) — before that the card summed them silently.
+- **The bonus rides on `weaponContext.squad`**, set by `_doRoll` only when the roller's Squad assist box is ticked, and copied into the card's rollData. Every damage path reads it from there: `resolveShipAttack`'s `squad` option into `_weaponDamageBreakdown` (a token squadron replaces the trait bonus, never stacks with it), and `CombatHUD._withSquadSeverity` folding the ground bonus into the talent Severity result so the card lists it. The Combat HUD's direct Hit / Miss has no roll, so it works the squad out live. A new damage path must do one or the other.
+- **The bonus is by size, not by who succeeded.** Ground: +1 Severity per two NPCs taking part. Ships: +1 Damage per ship after the leader (the user's adaptation, matching the system's Squadron count).
+- **A squad roll buys one die at most.** `purchaseLimits` gives the payment slots, the reachable extra dice and the valid coin counts. `_purchaseLimitsFor` in npc-roller.js feeds it to the slot render, `_calcDiceFromSlots`, the quick-fill slider and `_validateInteractivePaymentThreshold`. A free die is not bought, so a squad with one gets two slots.
+
+- **The attack is drawn as a volley** ([squad-volley.js](scripts/squad-volley.js)): every member in `squadMemberTokenIds` (carried on the ship and ground damage payloads from `getSquadAttack`) fires its own same-named weapon a beat apart (`volleySchedule` in squad-data.js), and the leader's shot, the only one with the shield / hull impact and repeat count, lands last. Member shots go through `fireWeapon`, which broadcasts itself, so it runs inside the existing animation calls (`_playShipAttackAnimationNow`, `_playGroundAttackAnimation`, both miss paths) and needs no socket. Area secondaries and Devastating follow-ups are not volleyed.
+- **A squad has one place in the combat tracker** ([squad-initiative.js](scripts/squad-initiative.js)). `preCreateCombatant` refuses a member whose squad already has a combatant (and the second of one batch); `syncSquadCombatants(scene)`, active GM only, deletes duplicates, names the keeper "<type> Squad (n)" / "Squadron (n)" by living size, and moves it to a living member when its token is down or deleted. The keeper carries the combatant flag `squadId`, which is how it is still found once its token is gone. Hooks queue the sync (debounced per scene); forming calls it, and leaving / disbanding go through `prepareSquadLeave`, which gives the leavers their own combatants back.
+
+- **Attacking a squad carries the hit on to more members.** A ship or ground damage row whose target is in a squad gets a picker of the other living members (`_squadHitPickerHtml`, `.sta2e-squad-hit` boxes, each with its `data-cost`: 2, or 1 with Area — `squadExtraHitCost`). The spend panel totals them (`squadExtraCostFor`, a `squadExtra` spend, returned as `squadExtraCost`) and charges on Apply; the Apply handlers write the ids into `squadExtraTokenIds` and the charge into `squadExtraPrepaid`. `_applyAreaSecondaryTargets` / `_applyGroundAreaSecondaryTargets` now run the Area spill **then** `_applySquadExtraHits`, sharing `_chargeSecondaryHits` and `_spillShipDamage` / `_spillGroundInjury`, so a ship member takes the same damage and a ground member the same Severity against its own Protection (a minor NPC is Defeated by it). A member also ticked in the Area list is hit and billed once, there.
+- **A squad's complication can be cancelled by losing a member.** `_resolveComplicationDamagePenalty` takes the stored `squad` and passes `squadDefeatCandidates(squad)` (every living member but the leader, `memberTokenIds[0]`) to the COMPLICATIONS card, which offers Defeat per member (state `defeats`, one complication each, resolved outright like a malfunction). Done calls `defeatSquadMember`, which only sets the token flag `squadDefeated` — `isOutOfAction` reads it, so the member loses its die, its share of the bonus and its tracker count. **It never changes conditions or `shipStatus`**: whether a member is Stunned, Killed, Disabled or Destroyed is the GM's call with the usual tools, and those down states already count. Leaving or re-forming a squad clears the flag. A squad posts a card even with nothing else to choose, and a missed squad attack gets the task kind for the same reason (gear-damage-ui.js). Only a squad of tokens has members to lose; the single-actor trait does not.
+- **Extended tasks add Impact the same way.** `_doRoll` records every squad roll as `state.squadRoll` (attack or not; `weaponContext.squad` is the same object), copied into the card's rollData. `handleExtendedTaskRollResult` passes it as `result.squad`, and `extendedTalentImpactBenefits` adds `squadImpactBonus(size)` — +1 per two members for ground squads **and squadrons** (the user's choice: only squadron *damage* counts per ship) — with a Squad / Squadron line on the result card.
+
 ### TOS Sheet Overlay
 
 Under `tos-panel`, with the world setting `themeCharacterSheet` on, the five 2e
@@ -570,6 +586,60 @@ faction.
   Foundry's ring. A promotion or a change of insignia means re-saving the token
   from the maker.
 
+### Visual Novel Stage
+
+A scene marked in Scene Config (**Visual Novel Stage** fieldset, flag `vnMode`)
+shows a full-screen backdrop with the characters' standing art over it. The art
+is authored in the Appearance Manager's **Stage** tab: each look, and the
+Original, carries named poses. Five files: [vn-stage-data.js](scripts/vn-stage-data.js)
+(the cast rules, a leaf with **no imports**, covered by
+[tests/vn-stage-data.mjs](tests/vn-stage-data.mjs)), [vn-stage.js](scripts/vn-stage.js)
+(the overlay and its hooks), [vn-stage-panel.js](scripts/vn-stage-panel.js) (the
+GM panel and the flag writers), [styles/vn-stage.css](styles/vn-stage.css), and the
+pose data in appearance-data.js. Six things it rests on:
+
+- **Poses are library data, omitted when empty.** A look's `stage: {poses:
+  [{id, name, src, scale, offsetX, offsetY, flip}], defaultPoseId}` and the
+  library's `baseStage` are left out entirely when they hold nothing, so a library
+  with no stage art normalises byte for byte as it did before. `stageFor(library,
+  state)` walks the composition stack (condition rule's look, then the gear rule's,
+  then the chosen look, then `baseStage`) and takes the first layer that **has**
+  poses, so a condition look with no stage art leaves the suit's art up. A mimic
+  falls through to the chosen look. `pickPose` matches by trimmed, case-insensitive
+  **name**, then the default, then the first pose, so "Angry" stays "Angry" when
+  the outfit changes. Covered in tests/appearance-data.mjs.
+- **No socket: the cast is derived on every client.** `resolveCast` takes the
+  tokens this client may see (characters, or any actor with poses; on the viewed
+  level; hidden ones only for a GM, who sees them faded) when `followTokens` is
+  on, plus the GM's `vnStage` flag: `overrides` keyed by token id
+  (`{x, pose, hidden, flip}`) and `manual` entries for tokenless actors. Nothing
+  is written when a token comes or goes. Auto-placed figures are ordered by their
+  map x and spread by `autoLayout`. A manual entry for an actor already standing
+  through a token is not doubled.
+- **The backdrop is the VIEWED LEVEL's** (`canvas.level.background`), so a
+  v14 scene with several levels is several locations, and tokens on other levels
+  are off stage. A level change redraws the canvas, so `canvasReady` covers it.
+  `vnStage.background` (the panel's Image…) and `vnMode.background: "custom"`
+  override it; `showMap` drops the backdrop and floats the figures over the map.
+- **A DOM overlay sibling to `#board`**, the Q screen flash's host: above every
+  canvas layer, below the UI, `pointer-events: none`. Reconciled by entry key,
+  never rebuilt: newcomers fade in, leavers fade out, moves slide, and pose or look
+  changes crossfade two layers (`_swap`, which awaits `decode()` and lets a newer
+  swap supersede one still loading). Every trigger is coalesced into one sync per
+  animation frame, since a token drag updates many times a second.
+- **One figure geometry in two places:** bottom-anchored at the stage x plus the
+  pose's offset, 85% of the stage tall × the pose's scale. `.sta2e-vn-figure`
+  (vn-stage.css) and the manager's `.sta2e-ap-vn-figure` preview (appearance.css)
+  must agree, or what the GM frames is not what the table sees. An actor with no
+  poses shows its current portrait as a framed card.
+- **Only the GM writes `vnStage`**, through `patchStageEntry` / `addStageActor` /
+  `removeStageEntry` / `clearStage` (which removes the flag with `ForcedDeletion`).
+  "Removing" a token figure is a `hidden` override, so the panel's Off stage list
+  can bring it back. The panel opens itself once per scene per session for the
+  active GM on a marked scene. Macros use `game.sta2eToolkit.openVnStage`,
+  `stageCharacter(actorOrToken, {x, pose})`, `setStagePose(key, pose)`,
+  `clearStage()` and `getStageCast()`.
+
 ### Zone System
 
 Three-file system:
@@ -873,9 +943,9 @@ three things wherever it is placed. That includes the system map.
   - The whole-disc path keeps its original expressions, so cached textures stay byte-identical.
   - Both layouts need a procedural recipe.
 
-**GPU planet renderer** (in progress on branch `planet-3d`; not yet wired into the sheet):
-[planet-bake.js](scripts/planet-bake.js) bakes a recipe into five cube-map layers (surface,
-relief, emission, clouds, cloud relief) across a pool of module workers
+**GPU planet renderer** (branch `planet-3d`; opt-in through the world setting
+`planetRenderer`, default `cpu`): [planet-bake.js](scripts/planet-bake.js) bakes a recipe into
+six cube-map layers (surface, relief, emission, clouds, cloud relief, shadow) across a pool of module workers
 ([planet-bake-worker.js](scripts/planet-bake-worker.js)), and [planet-gl.js](scripts/planet-gl.js)
 lights and draws them in one fragment shader. Four things it rests on:
 
@@ -888,18 +958,135 @@ lights and draws them in one fragment shader. Four things it rests on:
   direction. Each texel is sampled with the sun overhead (colour) and tilted east and
   north at incidence `PROBE_COS` 0.7 (slopes); the shader recombines
   `1 + a·slopeEast + b·slopeNorth`. 0.7 sits above every material's low-sun shadow
-  threshold, so those low-sun shadows (mountain, crater floor, cloud deck) are **not** in
-  the bake yet.
+  threshold, so the probes carry facing slope only.
+- **Low-sun shadows are traced, not probed.** A sixth layer stores the height each
+  material marches over itself (`occluder` on the mountain lighting, `heightAt` /
+  `shadowGain` on the gas and greenhouse materials, `deckHeight` / `castGain` on the
+  weather), and the shader marches it toward the sun with that material's own reaches,
+  smoothstep widths and cut-offs (`SHADOW_KINDS` in planet-gl.js). A low sun also throws
+  the cloud deck's shadow sideways. Crater-floor shadows on barren worlds are not traced
+  yet. Those accessors are for the GPU only; nothing on the CPU path reads them.
+- **The three probes share the sun-independent work.** `sampleProbes` (the sampler) and
+  `prepare` / `shadeFor` (the ground material) evaluate terrain, colour fields, rivers,
+  ocean and ice once and shade per sun; `sample` is `sampleProbes` with one sun, so the
+  CPU path is the same code. A sun flagged `overhead: true` (bake only) skips the
+  neighbour lookups, whose slopes are zero there. About 1.6x faster than three samples.
+- **Bakes are queued, pooled and cancellable.** One worker pool (up to `MAX_WORKERS` 24,
+  kept 30 s after the last bake) serves every bake, one bake at a time; strips are 8-16
+  rows, so an aborted `signal` settles within one strip. `bakePlanetProgressive` shows a
+  256 bake first. On a 32-thread machine a terrestrial world bakes in ~0.5 s (256),
+  2.5 s (512), 8 s (1024) and 32 s (2048, what a 4K export needs).
 - **The shader repeats `planetPixelRows`' lighting term for term**, and `planetViewParams`
   repeats its view maths — a change to one must go to the other. That is why ring layers
   composite exactly (front over back = all) and crops line up.
 - **Rings come from a LUT**, 16-bit depth and running integral split over byte pairs
   (linear filtering stays linear in the encoded value), for the CPU's footprint prefilter.
 
-Stars and asteroids stay on the CPU (`renderPlanetPixelsGL` falls back). Checked in
+**How saves choose.** `renderPlanetArt` (planet-generator.js) is the one entry point for saved
+art (`uploadProceduralRender`) and the planet viewscreen. Under `gpu` it imports planet-gl.js on
+demand (planet-gl imports planet-generator, so a static import would be a cycle) and takes the
+GPU only when `planetGpuFaceSize` allows it: never stars or asteroids, never a view needing more
+than 1.6x a 2048 face (a whole 4K globe passes, Low Orbit crops do not). No WebGL or any GPU error
+falls back to the CPU per view. GPU files are named `…-<body>-gpu-<hash>-<tag>.webp`: the hash
+stays last because `proceduralSceneImageIsCurrent` and `planetSceneRingFront` match on it, and
+the `-gpu` keeps the two renderers' files apart. Existing art is not regenerated when the setting
+changes. The bake cache key drops `BAKE_IGNORED_FIELDS` (sun, ambient, glow, tilt, resolution,
+rings), so moving the viewscreen sun reuses the bake; a material that starts reading one of those
+must take it off that list (the test bakes with all of them changed and compares bytes). Checked in
 [tests/planet-gl-browser.html](tests/planet-gl-browser.html) (CPU vs GPU with an amplified
 difference and a draggable live view; every preset within ~1.5%) and
 [tests/planet-bake.mjs](tests/planet-bake.mjs).
+
+**Planet Studio** designs planets on a turning 3D view: the bodies on the left, the GPU live view
+in the middle (drag turns it, right/Shift-drag moves the sun angle), the in-game controls on the
+right, Export pack / Save image. [planet-studio.js](scripts/planet-studio.js) is the whole studio,
+built into any element by `mountPlanetStudio(host, source)`; a **source** is either a free `pack`
+(add, remove, rename; a per-browser draft) or a star `system` (that actor's stars, worlds and moons:
+names read-only, an import matches bodies by name, **Apply** saves the art).
+[planet-studio-app.js](scripts/planet-studio-app.js) is the Foundry window around it, opened by the
+star system sheet's **Planet Studio** button, by each body's palette button (opened on that
+body), or `game.sta2eToolkit.openPlanetStudio({actor, focusId})` (no actor: the pack). It is the
+**only** editor for procedural art: the old Procedural Body dialog (`promptProceduralPlanet`) is
+retired. A palette button saves the sheet first, so a row added since the last save has its id;
+when the open studio does not list that body it reopens on the current list, unless it holds
+unapplied work, which it keeps and says so.
+[tools/planet-studio/](tools/planet-studio/index.html) is a dev shell only (export-ignored).
+
+- **It is a window because a page cannot be.** Foundry serves module `.html` files as
+  `text/plain`, and The Forge serves them from its asset host, so the first standalone page showed
+  its own source. Do not reintroduce a link to a page.
+- **The window mounts the studio once** (`_replaceHTML` skips later renders): an ApplicationV2
+  re-render would rebuild it and drop the WebGL context and unapplied work. Closing with unapplied
+  changes asks first, and `destroy()` releases the context.
+- **Apply re-reads the actor and finds the body by id** (`findRecord`), then saves exactly as the
+  retired dialog did (`saveProceduralPlanetImage`, `imageLayers`, the flag, and the portrait
+  for a star). A system body with no procedural art counts as unsaved. The sheet button
+  saves the form first, so the studio opens on what the sheet shows.
+- **Bake workers on another origin** (The Forge): a worker script must share the page's origin, so
+  `workerScriptUrl` starts it from a same-origin blob that imports the real script (needs only CORS
+  on module files). `bakeWorkersAvailable()` probes once with one tiny strip; when workers cannot
+  start, bakes run on the main thread, `renderPlanetArt` saves with the CPU renderer instead, and
+  the studio drops to Draft detail and says why.
+
+Four more things it rests on:
+
+- **The controls live in [planet-recipe-form.js](scripts/planet-recipe-form.js)**: the markup
+  (`planetRecipeFormHtml`), the reader (`readPlanetRecipeForm`) and the wiring
+  (`wirePlanetRecipeForm`, which returns `{refresh, setRecipe, setCarried, read}`), moved verbatim
+  out of the retired dialog. No Foundry globals: the host passes `randomSeed` and `onChange`.
+  It imports planet-generator.js, which must not import it back.
+- **`setRecipe` then `read` must give the recipe back exactly** — that is what makes a pack
+  import lossless. It sets every named control from the normalized recipe and resets the
+  reader's fallback (`initial`), which carries the one field with no control
+  (`stellarLuminosity`). Checked for every style in
+  [tests/planet-recipe-form-browser.html](tests/planet-recipe-form-browser.html); a new control
+  needs a `[name]` matching its recipe key, or a case in `setRecipe`.
+- **A pack is recipes, not pixels** ([planet-pack.js](scripts/planet-pack.js), a leaf,
+  [tests/planet-pack.mjs](tests/planet-pack.mjs)): `{format: "sta2e-planet-pack", version, name,
+  bodies: [{id, name, type, recipe}]}`. `parsePlanetPack` also takes a bare recipe or an array,
+  and refuses a newer format version. In a system the studio's **Import pack** fills the bodies
+  whose names match and saves nothing until Apply.
+- **Turning is preview only.** Saved art always faces forward; the yaw is a shader uniform, not a
+  recipe field. Stars and asteroids draw on a 2D canvas laid over the WebGL one, since a canvas
+  cannot hold both contexts. **Only one layer may hold a picture**: the WebGL canvas keeps its
+  last frame (`preserveDrawingBuffer`), so the CPU path clears it (`PlanetGlRenderer#clear`), the
+  GPU path clears and hides the 2D one and bumps `cpuJob` so a late CPU render is dropped, and
+  switching bodies blanks both at once. Without that, a planet showed through under an asteroid.
+
+**Plant life by host star** ([planet-plant-life.js](scripts/planet-plant-life.js), a leaf,
+[tests/planet-plant-life.mjs](tests/planet-plant-life.mjs)): opt-in **Plant life → Match host star**
+on Class M and ocean worlds swaps the palette's vegetation colour (`colors.surfaceLow`, which the
+biomes shade forests and grasslands from) for one per spectral class — green under G, blue-teal
+under F, olive to rust under K, purple-black under M. It is applied in `normalizePlanetRecipe`, so
+every renderer and the bake see it with no other hook. Three rules: the recipe carries `plantLife`
+and `hostStar` **only when chosen** (palette recipes keep their JSON and their saved file names);
+Customize colors wins; and the Host star control is filled from the system
+(`hostStarClassFor`: the world's orbit node, the brightest star under a barycentre, else the
+primary) by the studio, but a recipe's own saved `hostStar` beats the system's.
+
+**Surface painter.** Paint mode in the studio brushes five layers onto the planet — terrain
+height, dry / lush, ice, clouds, city lights ([planet-paint.js](scripts/planet-paint.js), a leaf,
+[tests/planet-paint.mjs](tests/planet-paint.mjs)). Five things it rests on:
+
+- **Paint is recipe data, applied in the shared generator**, so the CPU renderer, the GPU bake and
+  both save paths draw the same painted world: height in `createPlanetTerrain` (`elevation` and
+  `surfaceAt`), ice and city lights by wrapping their generators in `createPlanetSurfaceSampler`
+  (so city and hurricane placement see the paint), clouds on the cloud sample there, dryness in
+  the ground material and the biomes through `terrain.paint`.
+- **An unpainted recipe has no `paint` key at all** — not null, absent — because saved file names
+  hash the recipe JSON and every existing body would otherwise read as out of date. Empty layers
+  are dropped, and stars and asteroids drop paint.
+- **Sea level and the ice line are calibrated on the unpainted world** (`unpaintedElevation`), so
+  raised land comes out of the sea rather than the sea rising to keep its share.
+- **Layers are a 512 x 256 lat/long grid of signed bytes, run-length encoded and base64'd**, a few
+  KB per stroked layer. Dabs work in true angular distance, so they stay round at the poles.
+- **Live feedback is a partial re-bake.** `tilesTouching` picks the 32-texel tiles within reach of
+  the strokes (with a margin for relief probes and shadow marches), `bakePlanet({base, tiles})`
+  rewrites them in place and `PlanetGlRenderer#updateTiles` uploads just those; one batch at a
+  time, ~0.3–0.7 s at 1024. That equals a full bake byte for byte (tested), except for effects that
+  reach across the world: rivers re-route around painted height, so height strokes get a full bake
+  once painting pauses. The form carries paint through its reader (`setCarried`), because it has
+  no control.
 
 **Dust wake** ([ring-dust-wake-vfx.js](scripts/ring-dust-wake-vfx.js)):
 - **No socket.** Each client's own `updateToken` hook follows the token's animated
@@ -2721,6 +2908,7 @@ through `lcarsChatCard`.
 | [styles/sta-palette-fix.css](styles/sta-palette-fix.css) | TEMPORARY: undoes sta 2.8.0's unscoped `.palette` rule that hid every Token HUD palette. Delete when the system fixes it |
 | [scripts/deflector-hud.js](scripts/deflector-hud.js) | Deflector Dish section — four effect rows plus a Stop row while a sustained one runs. The only file in that feature that may import `spawn-picker.js` |
 | [scripts/deflector-vfx.js](scripts/deflector-vfx.js) | The four deflector renderers, the per-token instance registry and the `deflectorVfx` broadcast. Imports only `ship-vfx-anchors`, `starfield-common`, `bolt-glow-vfx` and `beam-shader` |
+| [scripts/changeling-whip-vfx.js](scripts/changeling-whip-vfx.js) | Changeling melee: a polished bronze tentacle that lashes from attacker to defender. One strip mesh rebuilt per frame from a computed centreline, shaded as liquid metal by a fragment shader (each vertex carries the strip's world perpendicular, `aPerp`, so the light stays fixed on screen however it curls), with a Graphics fallback. Melee subtype `changeling`, picked by `isChangelingWhipWeapon` — a melee item named tentacle / pseudopod / changeling, or an unarmed strike / whip / lash on an actor with a Changeling, Founder or Shapeshifter trait. Broadcast as `changelingWhipVfx`. Look checked in [tests/changeling-whip-browser.html](tests/changeling-whip-browser.html) (`?t=ms` freezes a frame, `?fallback` forces the Graphics path) |
 | [scripts/q-vfx.js](scripts/q-vfx.js) | Q's white screen flash and the composed snap sequences |
 | [scripts/spawn-picker.js](scripts/spawn-picker.js) | Shared canvas pickers, `pickSpawnCentres`, PIXI shims, `centreToTopLeft` |
 | [scripts/spawn-queue.js](scripts/spawn-queue.js) | The drag-actors-in queue widget shared by the LCARS tabs |
@@ -2750,6 +2938,16 @@ through `lcarsChatCard`.
 | [scripts/wildcard-namer.js](scripts/wildcard-namer.js) | Auto-names wildcard tokens from rollable tables |
 | [scripts/elevation-ruler.js](scripts/elevation-ruler.js) | Patches FoundryVTT ruler for 3D elevation |
 | [scripts/star-system-scene.js](scripts/star-system-scene.js) | Builds a scene map from a Star System actor (tiles, orbit rings, per-orbit zones, hover tooltips), the five planet layouts, and the ring Regions |
+| [templates/star-system-sheet.hbs](templates/star-system-sheet.hbs) | The star system sheet. Only the field `name`s, the `data-ss-*` hooks, `data-edit="img"` and the `.sta2e-ss-tabs` strip are read by code; the rest is layout. Stars, worlds and moons are `<details data-ss-card>` cards: the sheet keeps the open ones in `_ssOpenCards` across re-renders, a body with no name yet starts open, and the action buttons in a card's title row rely on `_handleAction`'s `preventDefault` not to toggle it. Refresh Portrait, Refresh Star Art and Force Habitable live in the header's More menu |
+| [scripts/planet-bake.js](scripts/planet-bake.js) | Bakes a planet recipe into cube-map layers through the CPU renderer's own sampler — the probes, the shadow layer, the worker pool, progressive and cancellable bakes. Pure JS, runs in [planet-bake-worker.js](scripts/planet-bake-worker.js) |
+| [scripts/planet-recipe-form.js](scripts/planet-recipe-form.js) | The procedural planet controls of Planet Studio — markup, reader and wiring. No Foundry globals |
+| [scripts/planet-plant-life.js](scripts/planet-plant-life.js) | Plant colour per host star class, and which star a body orbits. A leaf |
+| [scripts/planet-paint.js](scripts/planet-paint.js) | Painted planet layers — encoding, sampling, brush dabs. A leaf |
+| [scripts/planet-pack.js](scripts/planet-pack.js) | The planet pack file format: `makePlanetPack` / `parsePlanetPack`. A leaf |
+| [scripts/planet-studio.js](scripts/planet-studio.js) | Planet Studio — `mountPlanetStudio(host, source)`, the whole studio for a pack or a star system. No Foundry globals |
+| [scripts/planet-studio-app.js](scripts/planet-studio-app.js) | The Planet Studio Foundry window, `openPlanetStudio({actor, focusId})`, and Apply for a system's bodies |
+| [styles/planet-studio.css](styles/planet-studio.css) | Planet Studio, scoped under `.sta2e-planet-studio` |
+| [scripts/planet-gl.js](scripts/planet-gl.js) | Lights and draws a bake in WebGL, repeating the CPU renderer's lighting, rings and view geometry; `planetGpuFaceSize` decides which renders it may take |
 | [scripts/ring-dust-wake-vfx.js](scripts/ring-dust-wake-vfx.js) | The dust a ship kicks up flying through a planetary ring Region. Local on every client, no socket |
 | [scripts/actor-faction.js](scripts/actor-faction.js) | `resolveActorFactionKey` — guesses a ship's faction by regex over its name and traits. A leaf module with no imports, so gating code can use it without cycles; re-exported from `ship-vfx-anchors.js`, which is where every caller has always found it |
 | [scripts/scene-flags.js](scripts/scene-flags.js) | Scene flag helpers |

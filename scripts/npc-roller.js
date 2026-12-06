@@ -58,6 +58,8 @@ import { renderRomulanTaskCard } from "./task-card-romulan.js";
 import { lcarsChatCard } from "./chat-card-frame.js";
 import { isSkinnedRoller, skinRollerHtml, seatRollerFooter } from "./roller-skin.js";
 import { clearAssistPending } from "./assist-pending.js";
+import { getSquadAttack } from "./squad.js";
+import { purchaseLimits } from "./squad-data.js";
 import {
   getExtraActionDifficulty, clearExtraActionDifficulty, markTaskRollMajor,
 } from "./combat/initiative-order.js";
@@ -2283,11 +2285,13 @@ function buildDialogContent(state, actorSystems = {}, actorDepts = {}, actor = n
         } else if (state.isAssistRoll) {
           return "";
         } else if (!useInteractive) {
-          return sliderRow("crew-num-dice", "Dice Pool", crewNumDice, 1, 5);
+          // A squad may buy one die at most: base 2 + 1.
+          return sliderRow("crew-num-dice", "Dice Pool", crewNumDice, 1, _squadBuys(state) ? 3 : 5);
         } else {
           // Interactive Dice Payment UI
-          const maxExtra = 3;
-          const slotsCount = state.hasFreeExtraDie ? 5 : 6;
+          const _lim = _purchaseLimitsFor(state);
+          const maxExtra = _lim.maxExtra;
+          const slotsCount = _lim.slots;
           const totalCost = slotsCount;
 
           // Determine which payment sources to show:
@@ -2337,7 +2341,7 @@ function buildDialogContent(state, actorSystems = {}, actorDepts = {}, actor = n
                     <span style="font-size:10px; color:${LC.textDim}; font-family:${LC.font}; text-transform:uppercase; letter-spacing:0.08em;">Dice Pool: <strong style="color:${LC.tertiary};">${crewNumDice}</strong></span>
                     <div style="display:flex; align-items:center; gap:6px;">
                       <span style="font-size:8px; color:${LC.textDim}; font-family:${LC.font}; text-transform:uppercase; letter-spacing:0.06em; white-space:nowrap;">+<span id="sta2e-easy-fill-val" style="color:${LC.tertiary};">${state.easyFillValue ?? 0}</span>D</span>
-                      <input type="range" id="sta2e-easy-fill" min="0" max="3" value="${state.easyFillValue ?? 0}"
+                      <input type="range" id="sta2e-easy-fill" min="0" max="${maxExtra}" value="${Math.min(state.easyFillValue ?? 0, maxExtra)}"
                         style="width:55px; vertical-align:middle; accent-color:${LC.secondary}; cursor:pointer;" title="Quick Fill: auto-fill slots with momentum/threat" />
                     </div>
                     <div style="display:flex; gap:8px;">
@@ -2375,9 +2379,9 @@ function buildDialogContent(state, actorSystems = {}, actorDepts = {}, actor = n
                       <div style="font-size:8px; color:${LC.textDim}; margin-left:auto;">
                         <div style="text-align:right;">Cost:</div>
                         <div style="display:flex; gap:4px;">
-                          <span>1D=1</span>
-                          ${state.hasFreeExtraDie ? "" : "<span>| 2D=3</span>"}
-                          <span>| ${state.hasFreeExtraDie ? "2" : "3"}D=${state.hasFreeExtraDie ? (maxExtra === 2 ? "2" : "5") : (maxExtra === 2 ? "3" : "6")}</span>
+                          ${(state.hasFreeExtraDie ? [0, ..._lim.thresholds.slice(1)] : _lim.thresholds.slice(1))
+                            .map((cost, i) => `<span>${i ? "| " : ""}${i + 1}D=${cost === 0 && state.hasFreeExtraDie && i === 0 ? "free" : cost}</span>`)
+                            .join("")}
                         </div>
                       </div>
                     </div>
@@ -2412,7 +2416,11 @@ function buildDialogContent(state, actorSystems = {}, actorDepts = {}, actor = n
             </span>
           </label>
           <div style="font-size:9px;color:${LC.textDim};font-family:${LC.font};padding-left:18px;">
-            One die per squad member after the first
+            ${state._squadAttack?.source === "tokens"
+              ? `${state._squadAttack.size} ${state._squadAttack.kind === "ship" ? "ships" : "NPCs"} taking part`
+              : "One die per squad member after the first"}${state._squadAttack?.bonus && state.weaponContext
+              ? ` · ${state._squadAttack.kind === "ship" ? "Damage" : "Severity"} +${state._squadAttack.bonus} on a hit` : ""}
+            · May buy 1 extra die at most
             <span style="color:${LC.orange ?? LC.red};"> · Only counts if the main pool scores ≥1 success</span>
           </div>` : ""}
           ${/* Rendered even when empty in sheetMode — the station (and therefore the
@@ -3823,6 +3831,11 @@ function _buildPlayerRollCardHtml(rollData) {
       ? `${ATTR_LABELS[officerAttrKey] ?? officerAttrKey} + ${DISC_LABELS[officerDiscKey] ?? officerDiscKey}${crewTarget != null ? ` (target: ${crewTarget})` : ""}`
       : `${quality && !playerMode ? `Crew · ${quality.label}` : "Crew Dice"}${crewTarget != null ? ` (target: ${crewTarget})` : ""}`;
 
+  // Assist dice rolled at the crew target: a squad's other members, or plain crew assists.
+  const crewAssistHeading = `${(crewAssistDice ?? []).some(d => d.squad)
+    ? (rollData.squadRoll?.kind === "ship" ? "Squadron Assist" : "Squad Assist")
+    : "Crew Assist"}${crewTarget != null ? ` (target: ${crewTarget})` : ""}`;
+
   const p = encodeURIComponent(JSON.stringify(rollData));
   // Include the edit action in stored card HTML so the GM sees it even when a
   // player created or rerolled the card. Non-GM clients remove it at render time.
@@ -3970,7 +3983,7 @@ function _buildPlayerRollCardHtml(rollData) {
       headerAccent: confirmed ? passColor : (isAssistRoll ? LC.secondary : LC.primary),
       passColor, passed, finalResultLabel,
       contextLeftLabel, contextRightLabel,
-      crewDiceHeading,
+      crewDiceHeading, crewAssistHeading,
       interactiveActive, showMakeYourOwnLuck, rerollButtons, rerollButtonBody,
       canGmEditCard, confirmLabel,
       succeedAtCostButton: { visible: showSucceedAtCost, label: succeedAtCostLabel },
@@ -4147,6 +4160,13 @@ function _buildPlayerRollCardHtml(rollData) {
     <div style="font-size:9px;color:${LC.textDim};text-transform:uppercase;
       letter-spacing:0.08em;margin-bottom:3px;text-align:center;">Helm — Attack Pattern</div>
     ${diceRow(apAssistDice, "ap-assist")}
+  </div>` : ""}
+
+  ${(crewAssistDice ?? []).length > 0 ? `
+  <div style="padding:4px 10px 6px;border-top:1px solid ${LC.borderDim};">
+    <div style="font-size:9px;color:${LC.textDim};text-transform:uppercase;
+      letter-spacing:0.08em;margin-bottom:3px;text-align:center;">${crewAssistHeading}</div>
+    ${diceRow(crewAssistDice, "crew-assist")}
   </div>` : ""}
 
   ${(shipDice ?? []).length > 0 ? `
@@ -4780,6 +4800,20 @@ export async function openNpcRoller(actor, token, { hasTargetingSolution = false
     usesPlayerPayment: overrideUsesPlayerPayment,
   }, actor);
 
+  // Squad attack: members taking part against the explicit target, else the
+  // user's targets. With no weapon every member counts (any task).
+  const _squadAttack = (() => {
+    try {
+      const explicit = weaponContext?.primaryTargetTokenId
+        ? canvas.tokens?.get(weaponContext.primaryTargetTokenId) : null;
+      const targets = explicit ? [explicit] : Array.from(game.user?.targets ?? []);
+      return token ? getSquadAttack(token, { weaponName: weaponContext?.name ?? null, targets }) : null;
+    } catch (err) {
+      console.warn("STA2e Toolkit | squad lookup failed:", err);
+      return null;
+    }
+  })();
+
   const state = {
     actorName: _actorDisplayName,
     actorId: actor.id,
@@ -4807,10 +4841,16 @@ export async function openNpcRoller(actor, token, { hasTargetingSolution = false
     // Named character-actor assists are handled separately via assistOfficers/namedAssistDice
     // and must NOT also trigger crewAssist (that would double-count their dice).
     crewAssist: !_hasActorAtStation && _npcCrewAssistCount > 0,
-    // Squad / Squadron trait: extra assist dice, on by default as in the system.
+    // Squad: a token-group squad (squad.js — the members taking part, so in
+    // range with the same weapon) or the system's Squad / Squadron trait. One
+    // assist die per member after the leader, on by default as in the system.
     // An assist roll is one die from the squad as a whole, so it gets none.
-    squadDiceCount: isAssistRoll ? 0 : squadAssistDiceCount(actor),
-    squadAssist: !isAssistRoll && squadAssistDiceCount(actor) > 0,
+    squadDiceCount: isAssistRoll ? 0 : (_squadAttack ? _squadAttack.size - 1 : squadAssistDiceCount(actor)),
+    squadAssist: !isAssistRoll && (_squadAttack ? _squadAttack.size > 1 : squadAssistDiceCount(actor) > 0),
+    // The squad's hit bonus travels on weaponContext.squad, set by _doRoll
+    // only when the squad assist is ticked.
+    _squadAttack: isAssistRoll ? null : _squadAttack,
+    _squadTokenId: token?.id ?? token?.document?.id ?? null,
     pendingAssistName: pendingAssistName,
     hasActorAtStation: _hasActorAtStation,  // used to hide generic crew-assist checkbox
     // Ship — always 1 die; Advanced Sensor Suites forces 2 when Sensors is selected
@@ -5144,6 +5184,8 @@ export async function openNpcRoller(actor, token, { hasTargetingSolution = false
           deadlyCostsThreat: state.weaponContext.deadlyCostsThreat ?? false,
           // Ground Charge quality picked at declaration ("area"|"intense"|"piercing")
           chargeQuality: state.weaponContext.chargeQuality ?? null,
+          // Squad attack: the hit bonus, set by _doRoll (squad.js)
+          squad: state.weaponContext.squad ?? null,
         }
         : null,
       callOutTargetsEligible: state.callOutTargetsEligible ?? false,
@@ -5266,6 +5308,7 @@ export async function openNpcRoller(actor, token, { hasTargetingSolution = false
       showOffSelected: state.showOffSelected ?? false,
       extendedTaskContext: state.extendedTaskContext ?? null,
       regionLogicContext: state.regionLogicContext ?? null,
+      squadRoll: state.squadRoll ?? null,
       hasMeticulous: state.hasMeticulous ?? false,
       meticulousSource: state.meticulousSource ?? null,
       meticulousSelected: state.meticulousSelected ?? false,
@@ -5593,6 +5636,7 @@ export async function openNpcRoller(actor, token, { hasTargetingSolution = false
                 ? Math.max(0, Number(_hitPool === "threat" ? state.traitBonusThreat : state.traitBonusMomentum) || 0)
                 : 0;
               await CombatHUD.resolveShipAttack(resolveToken, weapon, isHit, {
+                squad: state.weaponContext.squad ?? null,
                 overrideTargets: state.weaponContext.primaryTargetTokenId
                   ? [canvas.tokens?.get(state.weaponContext.primaryTargetTokenId)].filter(Boolean)
                   : null,
@@ -6420,13 +6464,23 @@ function _readSetupInputs(state, el, actorSystems, actorDepts) {
   applyCrewRollScores(state);
 }
 
+/** True when this roll is made as a squad, which may buy one die at most. */
+function _squadBuys(state) {
+  return !!(state?.squadAssist && state.squadDiceCount > 0 && !state.isAssistRoll);
+}
+
+/** Payment slots, reachable extra dice and valid coin counts for this roll. */
+function _purchaseLimitsFor(state) {
+  return purchaseLimits({ squad: _squadBuys(state), freeDie: !!state?.hasFreeExtraDie });
+}
+
 function _validateInteractivePaymentThreshold(state) {
   if (!game.settings.get("sta2e-toolkit", "interactiveDicePayment") || state.isAssistRoll) {
     return { valid: true };
   }
 
   const filled = state.paymentSlots.filter(s => s !== null).length;
-  const validThresholds = state.hasFreeExtraDie ? [0, 2, 5] : [0, 1, 3, 6];
+  const validThresholds = _purchaseLimitsFor(state).thresholds;
   if (validThresholds.includes(filled)) return { valid: true };
 
   const previous = [...validThresholds].reverse().find(v => v < filled) ?? 0;
@@ -6625,6 +6679,28 @@ async function _doRoll(state, speaker) {
   state.crewAssistDice = state.crewAssist
     ? rollPool(1, crewTarget, compThresh, crewCritThresh)
     : [];
+
+  // Re-read the squad as the dice roll: a member downed while the dialog was
+  // open neither rolls nor adds to the bonus.
+  if (state._squadAttack?.source === "tokens" && state._squadTokenId && !state.isAssistRoll) {
+    const leader = canvas.tokens?.get(state._squadTokenId);
+    const fresh = leader ? getSquadAttack(leader, {}) : null;
+    state._squadAttack = fresh;
+    state.squadDiceCount = fresh ? fresh.size - 1 : 0;
+  }
+
+  // The squad's hit bonus rides on the weapon context into the card and the
+  // damage resolution — only when the roll was made as a squad.
+  // Any roll made as a squad is recorded (`squadRoll`, copied into the card's
+  // rollData), so an extended task can add its Impact too.
+  {
+    const sq = state._squadAttack;
+    state.squadRoll = (sq && state.squadAssist && !state.isAssistRoll && state.squadDiceCount > 0)
+      ? { kind: sq.kind, size: sq.size, bonus: sq.bonus, label: sq.label,
+          memberTokenIds: sq.memberTokenIds, source: sq.source }
+      : null;
+  }
+  if (state.weaponContext) state.weaponContext.squad = state.squadRoll;
 
   // Squad / Squadron members — same target and focus as the main pool.
   if (state.squadAssist && !state.isAssistRoll && state.squadDiceCount > 0) {
@@ -6827,6 +6903,9 @@ function _wireSetupInputs(dialog, actorSystems, actorDepts, state, _shipDataRef 
     // and by paidExtraDiceFromSlots() in momentum-spend.js — update all three together.
     const _calcDiceFromSlots = () => {
       const isFree = state.hasFreeExtraDie;
+      // A squad buys one die at most — drop any coin past its slots.
+      const _lim = _purchaseLimitsFor(state);
+      for (let i = _lim.slots; i < state.paymentSlots.length; i++) state.paymentSlots[i] = null;
       const filled = state.paymentSlots.filter(s => s !== null).length;
       let baseDice = 2;
       let purchasedDice = 0;
@@ -6840,7 +6919,7 @@ function _wireSetupInputs(dialog, actorSystems, actorDepts, state, _shipDataRef 
         else if (filled >= 3) purchasedDice = 2;
         else if (filled >= 1) purchasedDice = 1;
       }
-      return Math.min(5, baseDice + purchasedDice);
+      return Math.min(5, baseDice + Math.min(purchasedDice, _lim.maxExtra));
     };
 
     const _updateSlotVisuals = () => {
@@ -6867,6 +6946,14 @@ function _wireSetupInputs(dialog, actorSystems, actorDepts, state, _shipDataRef 
       });
     }
 
+    // Ticking or unticking the squad assist changes how many dice may be bought.
+    el.querySelector("#squad-assist")?.addEventListener("change", (e) => {
+      state.squadAssist = e.target.checked;
+      if (!game.settings.get("sta2e-toolkit", "interactiveDicePayment")) return;
+      state.paymentSlotsChanged = true;
+      _updateSlotVisuals();
+    });
+
     if (autoSuccessCb) {
       autoSuccessCb.addEventListener("change", (e) => {
         state.hasAutoSuccessTrade = e.target.checked;
@@ -6880,7 +6967,7 @@ function _wireSetupInputs(dialog, actorSystems, actorDepts, state, _shipDataRef 
     const easyFillValEl  = el.querySelector("#sta2e-easy-fill-val");
     if (easyFillSlider) {
       easyFillSlider.addEventListener("input", () => {
-        const targetExtra = parseInt(easyFillSlider.value, 10);
+        const targetExtra = Math.min(parseInt(easyFillSlider.value, 10), _purchaseLimitsFor(state).maxExtra);
         if (easyFillValEl) easyFillValEl.textContent = targetExtra;
         state.easyFillValue = targetExtra;
 

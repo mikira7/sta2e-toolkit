@@ -1,30 +1,42 @@
-{{!-- sta2e-toolkit | star-system-sheet.hbs --}}
+{{!-- sta2e-toolkit | star-system-sheet.hbs
+  The form's field names, the data-ss-* hooks, data-edit="img" and the
+  .sta2e-ss-tabs strip are what the sheet's code reads; the rest is layout.
+  Stars, worlds and moons are collapsible cards (data-ss-card); the sheet
+  remembers which are open across re-renders, and a body still without a
+  name starts open. --}}
 <form class="sta2e-ss-root" style="{{cssVars}}" autocomplete="off">
   <header class="sta2e-ss-header">
-    <img class="sta2e-ss-portrait" src="{{actor.img}}" alt="" data-edit="img" />
+    <img class="sta2e-ss-portrait" src="{{actor.img}}" alt="" data-edit="img" data-tooltip="Change portrait" />
     <div class="sta2e-ss-title">
-      <label>Actor Name</label>
-      <input type="text" name="actorName" value="{{actor.name}}" />
+      <input type="text" name="actorName" value="{{actor.name}}" placeholder="System name" aria-label="System name" />
       <div class="sta2e-ss-kicker">
         <span>{{starSystem.classification}}</span>
-        <span>{{starSystem.sector}}</span>
-        <span>{{coordinateLabel}}</span>
+        {{#if starSystem.sector}}<span>{{starSystem.sector}}</span>{{/if}}
+        <span>{{starSystem.affiliation}}</span>
+        <span data-tooltip="Map coordinates">{{coordinateLabel}}</span>
       </div>
     </div>
-    <div class="sta2e-ss-actions">
+    <div class="sta2e-ss-toolbar">
       {{#if isGM}}
-      <label class="sta2e-ss-force-habitable" title="Force the next generated primary world to be Class-M, Class-L, Class-O, or Class-P">
-        <input type="checkbox" data-force-habitable />
-        <span>Force Habitable</span>
-      </label>
-      <button type="button" data-ss-action="generate" title="Generate system"><i class="fas fa-dice-d20"></i><span>Generate</span></button>
-      <button type="button" data-ss-action="refresh-portrait" title="Rebuild the portrait and prototype-token image from current star art"><i class="fas fa-image"></i><span>Refresh Portrait</span></button>
-      <button type="button" data-ss-action="refresh-star-art" title="Re-pick every star's artwork from this world's configured image pools"><i class="fas fa-sync"></i><span>Refresh Star Art</span></button>
-      <button type="button" data-ss-action="create-scene" title="Create a scene map of this system"><i class="fas fa-map"></i><span>Scene Map</span></button>
+      <button type="button" data-ss-action="generate" data-tooltip="Generate system" aria-label="Generate system"><i class="fas fa-dice-d20"></i></button>
+      <button type="button" data-ss-action="planet-studio" data-tooltip="Planet Studio: design and paint this system's bodies in 3D" aria-label="Planet Studio"><i class="fas fa-globe"></i></button>
+      <button type="button" data-ss-action="create-scene" data-tooltip="Create a scene map of this system" aria-label="Scene map"><i class="fas fa-map"></i></button>
       {{/if}}
-      <button type="button" data-ss-action="post-chat" title="Post summary to chat"><i class="fas fa-comment-alt"></i><span>Post</span></button>
-      {{#if isGM}}<button type="button" data-ss-action="prompt-system" title="Prompt players with this system report"><i class="fas fa-bell"></i><span>Prompt</span></button>{{/if}}
-      <button type="submit" title="Save changes"><i class="fas fa-save"></i><span>Save</span></button>
+      <button type="button" data-ss-action="post-chat" data-tooltip="Post summary to chat" aria-label="Post to chat"><i class="fas fa-comment-alt"></i></button>
+      {{#if isGM}}
+      <button type="button" data-ss-action="prompt-system" data-tooltip="Prompt players with this system report" aria-label="Prompt players"><i class="fas fa-bell"></i></button>
+      <details class="sta2e-ss-more">
+        <summary data-tooltip="More actions" aria-label="More actions"><i class="fas fa-ellipsis-vertical"></i></summary>
+        <div class="sta2e-ss-more-menu">
+          <label class="sta2e-ss-force-habitable" data-tooltip="Force the next generated primary world to be Class-M, Class-L, Class-O, or Class-P">
+            <input type="checkbox" data-force-habitable /><span>Force habitable on Generate</span>
+          </label>
+          <button type="button" data-ss-action="refresh-portrait"><i class="fas fa-image"></i><span>Refresh portrait</span></button>
+          <button type="button" data-ss-action="refresh-star-art"><i class="fas fa-sync"></i><span>Refresh star art</span></button>
+        </div>
+      </details>
+      {{/if}}
+      <button type="submit" class="sta2e-ss-save" data-tooltip="Save changes"><i class="fas fa-save"></i><span>Save</span></button>
     </div>
   </header>
 
@@ -48,119 +60,83 @@
 
   <section class="sta2e-ss-body">
     <div class="tab sta2e-ss-tab" data-tab="overview" data-group="primary">
-      <div class="sta2e-ss-grid sta2e-ss-grid--overview">
-        <label>
-          <span>Designation</span>
-          <input type="text" name="starSystem.designation" value="{{starSystem.designation}}" placeholder="System designation" />
-        </label>
-        <label>
-          <span>Classification</span>
-          <select name="starSystem.classification">
-            {{#each classificationOptions}}
-            <option value="{{this}}" {{#if (eq ../starSystem.classification this)}}selected{{/if}}>{{this}}</option>
-            {{/each}}
-          </select>
-        </label>
-        <label>
-          <span>Sector</span>
-          <input type="text" name="starSystem.sector" value="{{starSystem.sector}}" placeholder="Sector name" />
-        </label>
-        <label>
-          <span>Region</span>
-          <input type="text" name="starSystem.region" value="{{starSystem.region}}" placeholder="Coreward, borderland, etc." />
-        </label>
-        <label>
-          <span>Map X</span>
-          <input type="number" name="starSystem.coordinates.x" value="{{starSystem.coordinates.x}}" step="1" />
-        </label>
-        <label>
-          <span>Map Y</span>
-          <input type="number" name="starSystem.coordinates.y" value="{{starSystem.coordinates.y}}" step="1" />
-        </label>
-        <label>
-          <span>Map Z</span>
-          <input type="number" name="starSystem.coordinates.z" value="{{starSystem.coordinates.z}}" step="1" />
-        </label>
-        <label>
-          <span>Affiliation</span>
-          <select name="starSystem.affiliation">
-            {{#each affiliationOptions}}
-            <option value="{{this}}" {{#if (eq ../starSystem.affiliation this)}}selected{{/if}}>{{this}}</option>
-            {{/each}}
-          </select>
-        </label>
-        <label>
-          <span>Travel Code</span>
-          <input type="text" name="starSystem.travelCode" value="{{starSystem.travelCode}}" placeholder="Open, caution, quarantine" />
-        </label>
-        <label>
-          <span>Strategic Value</span>
-          <input type="text" name="starSystem.strategicValue" value="{{starSystem.strategicValue}}" placeholder="Low, standard, critical" />
-        </label>
-        <label>
-          <span>Primary Star</span>
-          <input type="text" name="starSystem.primaryStar" value="{{starSystem.primaryStar}}" />
-        </label>
-        <label>
-          <span>Stellar Age</span>
-          <input type="text" name="starSystem.stellarAge" value="{{starSystem.stellarAge}}" />
-        </label>
-        <label>
-          <span>Orbital Bodies</span>
-          <input type="number" name="starSystem.orbitalBodies" value="{{starSystem.orbitalBodies}}" min="0" step="1" />
-        </label>
-        <label>
-          <span>Habitable Worlds</span>
-          <input type="number" name="starSystem.habitableWorlds" value="{{starSystem.habitableWorlds}}" min="0" step="1" />
-        </label>
-        <label>
-          <span>Population</span>
-          <input type="text" name="starSystem.population" value="{{starSystem.population}}" />
-        </label>
-        <label>
-          <span>Survey Status</span>
-          <input type="text" name="starSystem.surveyStatus" value="{{starSystem.surveyStatus}}" placeholder="Unsurveyed, charted, classified" />
-        </label>
-        <label>
-          <span>Last Updated</span>
-          <input type="date" name="starSystem.lastUpdated" value="{{starSystem.lastUpdated}}" />
-        </label>
+      <div class="sta2e-ss-groups">
+        <fieldset class="sta2e-ss-group">
+          <legend>Identity</legend>
+          <label class="sta2e-ss-field"><span>Designation</span><input type="text" name="starSystem.designation" value="{{starSystem.designation}}" placeholder="System designation" /></label>
+          <label class="sta2e-ss-field"><span>Classification</span>
+            <select name="starSystem.classification">
+              {{#each classificationOptions}}<option value="{{this}}" {{#if (eq ../starSystem.classification this)}}selected{{/if}}>{{this}}</option>{{/each}}
+            </select>
+          </label>
+          <label class="sta2e-ss-field"><span>Affiliation</span>
+            <select name="starSystem.affiliation">
+              {{#each affiliationOptions}}<option value="{{this}}" {{#if (eq ../starSystem.affiliation this)}}selected{{/if}}>{{this}}</option>{{/each}}
+            </select>
+          </label>
+          <label class="sta2e-ss-field"><span>Sector</span><input type="text" name="starSystem.sector" value="{{starSystem.sector}}" placeholder="Sector name" /></label>
+          <label class="sta2e-ss-field"><span>Region</span><input type="text" name="starSystem.region" value="{{starSystem.region}}" placeholder="Coreward, borderland…" /></label>
+        </fieldset>
+
+        <fieldset class="sta2e-ss-group">
+          <legend>Survey</legend>
+          <label class="sta2e-ss-field"><span>Status</span><input type="text" name="starSystem.surveyStatus" value="{{starSystem.surveyStatus}}" placeholder="Unsurveyed, charted…" /></label>
+          <label class="sta2e-ss-field"><span>Travel code</span><input type="text" name="starSystem.travelCode" value="{{starSystem.travelCode}}" placeholder="Open, caution, quarantine" /></label>
+          <label class="sta2e-ss-field"><span>Strategic value</span><input type="text" name="starSystem.strategicValue" value="{{starSystem.strategicValue}}" placeholder="Low, standard, critical" /></label>
+          <label class="sta2e-ss-field"><span>Last updated</span><input type="date" name="starSystem.lastUpdated" value="{{starSystem.lastUpdated}}" /></label>
+          <div class="sta2e-ss-field"><span>Map X / Y / Z</span>
+            <div class="sta2e-ss-xyz">
+              <input type="number" name="starSystem.coordinates.x" value="{{starSystem.coordinates.x}}" step="1" aria-label="Map X" />
+              <input type="number" name="starSystem.coordinates.y" value="{{starSystem.coordinates.y}}" step="1" aria-label="Map Y" />
+              <input type="number" name="starSystem.coordinates.z" value="{{starSystem.coordinates.z}}" step="1" aria-label="Map Z" />
+            </div>
+          </div>
+        </fieldset>
+
+        <fieldset class="sta2e-ss-group sta2e-ss-group--wide">
+          <legend>System</legend>
+          <label class="sta2e-ss-field"><span>Primary star</span><input type="text" name="starSystem.primaryStar" value="{{starSystem.primaryStar}}" /></label>
+          <label class="sta2e-ss-field"><span>Stellar age</span><input type="text" name="starSystem.stellarAge" value="{{starSystem.stellarAge}}" /></label>
+          <label class="sta2e-ss-field"><span>Population</span><input type="text" name="starSystem.population" value="{{starSystem.population}}" /></label>
+          <label class="sta2e-ss-field"><span>Orbital bodies</span><input type="number" name="starSystem.orbitalBodies" value="{{starSystem.orbitalBodies}}" min="0" step="1" /></label>
+          <label class="sta2e-ss-field"><span>Habitable worlds</span><input type="number" name="starSystem.habitableWorlds" value="{{starSystem.habitableWorlds}}" min="0" step="1" /></label>
+        </fieldset>
       </div>
 
-      <div class="sta2e-ss-list-head sta2e-ss-list-head--sub">
+      <div class="sta2e-ss-list-head">
         <h3>Stars</h3>
-        {{#if isGM}}<button type="button" data-ss-action="add-star" title="Add star"><i class="fas fa-plus"></i></button>{{/if}}
+        {{#if isGM}}<button type="button" data-ss-action="add-star" data-tooltip="Add star" aria-label="Add star"><i class="fas fa-plus"></i></button>{{/if}}
       </div>
-      <div class="sta2e-ss-table sta2e-ss-table--stars">
-        <div class="sta2e-ss-row sta2e-ss-row--head">
-          <span>Role</span><span>Type</span><span>Sub</span><span>Lum.</span><span>Parent</span><span>AU</span><span>Angle</span><span>Classification</span><span>Image</span><span>Notes</span><span></span>
-        </div>
+      <div class="sta2e-ss-cards">
         {{#each starSystem.stars}}
-        <div class="sta2e-ss-row">
+        <details class="sta2e-ss-card" data-ss-card="star-{{id}}" {{#unless role}}open{{/unless}}>
+          <summary class="sta2e-ss-card-head">
+            <span class="sta2e-ss-thumb">{{#if image}}<img src="{{image}}" alt="" />{{/if}}</span>
+            <span class="sta2e-ss-card-title"><strong>{{#if role}}{{role}}{{else}}New star{{/if}}</strong><small>{{classification}}</small></span>
+            <span class="sta2e-ss-card-actions">
+              {{#if ../isGM}}<button type="button" data-ss-action="randomize-star" data-index="{{index}}" data-tooltip="Randomize this star" aria-label="Randomize"><i class="fas fa-dice-d20"></i></button>
+              <button type="button" data-ss-action="procedural-star" data-index="{{index}}" data-tooltip="Edit this star in Planet Studio" aria-label="Planet Studio"><i class="fas fa-palette"></i></button>
+              <button type="button" data-ss-action="remove-row" data-collection="stars" data-index="{{index}}" data-tooltip="Remove star" aria-label="Remove"><i class="fas fa-trash"></i></button>{{/if}}
+            </span>
+          </summary>
           <input type="hidden" name="starSystem.stars.{{index}}.id" value="{{id}}" />
           <input type="hidden" name="starSystem.stars.{{index}}.procedural" value="{{procedural}}" />
           <input type="hidden" name="starSystem.stars.{{index}}.sceneImage" value="{{sceneImage}}" />
           <input type="hidden" name="starSystem.stars.{{index}}.sceneImageSource" value="{{sceneImageSource}}" />
           <input type="hidden" name="starSystem.stars.{{index}}.sceneBodyScale" value="{{sceneBodyScale}}" />
-          <input type="text" name="starSystem.stars.{{index}}.role" value="{{role}}" placeholder="Primary" />
-          <select name="starSystem.stars.{{index}}.spectralType" data-ss-type-change="star" data-index="{{index}}" title="Spectral type">{{#each spectralOptions}}<option value="{{value}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}</select>
-          <input type="text" name="starSystem.stars.{{index}}.subdivision" value="{{subdivision}}" placeholder="2" />
-          <select name="starSystem.stars.{{index}}.luminosityType" title="Luminosity class">{{#each luminosityOptions}}<option value="{{value}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}</select>
-          <select name="starSystem.stars.{{index}}.orbitParentNodeId" title="Stellar orbit parent">{{#each orbitParentNodeOptions}}<option value="{{value}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}</select>
-          <input type="number" name="starSystem.stars.{{index}}.orbitalAU" value="{{orbitalNode.orbitalAU}}" min="0" step="0.01" title="Local stellar orbit distance in AU" />
-          <input type="number" name="starSystem.stars.{{index}}.orbitalAngle" value="{{orbitalNode.angle}}" step="1" title="Stellar orbit angle in degrees" />
-          <input type="text" name="starSystem.stars.{{index}}.classification" value="{{classification}}" placeholder="G2V" title="Derived from type + subdivision + luminosity on save" />
-          <label class="sta2e-ss-image-field">
-            {{#if image}}<img src="{{image}}" alt="" />{{/if}}
-            <input type="text" name="starSystem.stars.{{index}}.image" value="{{image}}" placeholder="Image path" />
-          </label>
-          <input type="text" name="starSystem.stars.{{index}}.notes" value="{{notes}}" placeholder="Traits and generation notes" />
-          <div class="sta2e-ss-world-actions">
-            {{#if ../isGM}}<button type="button" data-ss-action="randomize-star" data-index="{{index}}" title="Randomize this star"><i class="fas fa-dice-d20"></i></button>{{/if}}
-            {{#if ../isGM}}<button type="button" data-ss-action="procedural-star" data-index="{{index}}" title="Generate procedural star artwork"><i class="fas fa-palette"></i></button>{{/if}}
-            {{#if ../isGM}}<button type="button" data-ss-action="remove-row" data-collection="stars" data-index="{{index}}" title="Remove star"><i class="fas fa-trash"></i></button>{{/if}}
+          <div class="sta2e-ss-fields">
+            <label><span>Role</span><input type="text" name="starSystem.stars.{{index}}.role" value="{{role}}" placeholder="Primary" /></label>
+            <label><span>Spectral type</span><select name="starSystem.stars.{{index}}.spectralType" data-ss-type-change="star" data-index="{{index}}">{{#each spectralOptions}}<option value="{{value}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}</select></label>
+            <label><span>Subdivision</span><input type="text" name="starSystem.stars.{{index}}.subdivision" value="{{subdivision}}" placeholder="2" /></label>
+            <label><span>Luminosity</span><select name="starSystem.stars.{{index}}.luminosityType">{{#each luminosityOptions}}<option value="{{value}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}</select></label>
+            <label><span>Classification</span><input type="text" name="starSystem.stars.{{index}}.classification" value="{{classification}}" placeholder="G2V" data-tooltip="Derived from type, subdivision and luminosity on save" /></label>
+            <label><span>Orbits</span><select name="starSystem.stars.{{index}}.orbitParentNodeId">{{#each orbitParentNodeOptions}}<option value="{{value}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}</select></label>
+            <label><span>Orbit AU</span><input type="number" name="starSystem.stars.{{index}}.orbitalAU" value="{{orbitalNode.orbitalAU}}" min="0" step="0.01" /></label>
+            <label><span>Orbit angle</span><input type="number" name="starSystem.stars.{{index}}.orbitalAngle" value="{{orbitalNode.angle}}" step="1" /></label>
+            <label class="sta2e-ss-wide"><span>Image</span><input type="text" name="starSystem.stars.{{index}}.image" value="{{image}}" placeholder="Image path" /></label>
+            <label class="sta2e-ss-wide"><span>Notes</span><input type="text" name="starSystem.stars.{{index}}.notes" value="{{notes}}" placeholder="Traits and generation notes" /></label>
           </div>
-        </div>
+        </details>
         {{else}}
         <div class="sta2e-ss-empty">No star records logged.</div>
         {{/each}}
@@ -170,11 +146,28 @@
     <div class="tab sta2e-ss-tab" data-tab="worlds" data-group="primary">
       <div class="sta2e-ss-list-head">
         <h3>Major Worlds</h3>
-        {{#if isGM}}<button type="button" data-ss-action="add-world" title="Add world"><i class="fas fa-plus"></i></button>{{/if}}
+        {{#if isGM}}<button type="button" data-ss-action="add-world" data-tooltip="Add world" aria-label="Add world"><i class="fas fa-plus"></i></button>{{/if}}
       </div>
-      <div class="sta2e-ss-world-list">
+      <div class="sta2e-ss-cards">
         {{#each starSystem.worlds}}
-        <section class="sta2e-ss-world-block">
+        <details class="sta2e-ss-card sta2e-ss-world" data-ss-card="world-{{id}}" {{#unless name}}open{{/unless}}>
+          <summary class="sta2e-ss-card-head">
+            <span class="sta2e-ss-thumb sta2e-ss-thumb--round">{{#if image}}<img src="{{image}}" alt="" />{{/if}}</span>
+            <span class="sta2e-ss-card-title">
+              <strong>{{#if name}}{{name}}{{else}}New world{{/if}}</strong>
+              <small>{{type}}{{#if orbit}} · Orbit {{orbit}}{{/if}}{{#if moonRecords.length}} · {{moonRecords.length}} moon{{#unless (eq moonRecords.length 1)}}s{{/unless}}{{/if}}</small>
+            </span>
+            <span class="sta2e-ss-card-actions">
+              {{#if ../isGM}}<button type="button" data-ss-action="randomize-world" data-index="{{index}}" data-tooltip="Randomize this world" aria-label="Randomize"><i class="fas fa-dice-d20"></i></button>
+              <button type="button" data-ss-action="procedural-world" data-index="{{index}}" data-tooltip="Edit this body in Planet Studio" aria-label="Planet Studio"><i class="fas fa-palette"></i></button>
+              <button type="button" data-ss-action="planet-scene" data-index="{{index}}" data-tooltip="Create orbital scene" aria-label="Create orbital scene"><i class="fas fa-map-location-dot"></i></button>
+              <button type="button" data-ss-action="planet-viewscreen" data-index="{{index}}" data-tooltip="Create viewscreen image" aria-label="Create viewscreen image"><i class="fas fa-display"></i></button>{{/if}}
+              <button type="button" data-ss-action="post-world" data-index="{{index}}" data-tooltip="Post planet to chat" aria-label="Post to chat"><i class="fas fa-comment-alt"></i></button>
+              {{#if ../isGM}}<button type="button" data-ss-action="whisper-world" data-index="{{index}}" data-tooltip="Whisper planet to players" aria-label="Whisper"><i class="fas fa-comment-dots"></i></button>
+              <button type="button" data-ss-action="prompt-world" data-index="{{index}}" data-tooltip="Prompt players with this planet report" aria-label="Prompt players"><i class="fas fa-bell"></i></button>
+              <button type="button" data-ss-action="remove-row" data-collection="worlds" data-index="{{index}}" data-tooltip="Remove world" aria-label="Remove"><i class="fas fa-trash"></i></button>{{/if}}
+            </span>
+          </summary>
           <input type="hidden" name="starSystem.worlds.{{index}}.id" value="{{id}}" />
           <input type="hidden" name="starSystem.worlds.{{index}}.procedural" value="{{procedural}}" />
           <input type="hidden" name="starSystem.worlds.{{index}}.sceneImage" value="{{sceneImage}}" />
@@ -186,45 +179,42 @@
           <input type="hidden" name="starSystem.worlds.{{index}}.imageLayers.polarCap" value="{{imageLayers.polarCap}}" />
           <input type="hidden" name="starSystem.worlds.{{index}}.imageLayers.cloud" value="{{imageLayers.cloud}}" />
           <input type="hidden" name="starSystem.worlds.{{index}}.imageLayers.ring" value="{{imageLayers.ring}}" />
-          <div class="sta2e-ss-world-block-head">
-            <h4>{{name}}</h4>
-            <div class="sta2e-ss-world-actions">
-              {{#if ../isGM}}<button type="button" data-ss-action="randomize-world" data-index="{{index}}" title="Randomize this world"><i class="fas fa-dice-d20"></i></button>{{/if}}
-              {{#if ../isGM}}<button type="button" data-ss-action="procedural-world" data-index="{{index}}" title="Generate procedural planet or asteroid artwork"><i class="fas fa-palette"></i></button>{{/if}}
-              {{#if ../isGM}}<button type="button" data-ss-action="planet-scene" data-index="{{index}}" title="Create Orbital Scene"><i class="fas fa-map"></i> Create Orbital Scene</button>
-              <button type="button" data-ss-action="planet-viewscreen" data-index="{{index}}" title="Create Viewscreen Image"><i class="fas fa-display"></i> Create Viewscreen Image</button>{{/if}}
-              <button type="button" data-ss-action="post-world" data-index="{{index}}" title="Post planet to chat"><i class="fas fa-comment-alt"></i></button>
-              {{#if ../isGM}}<button type="button" data-ss-action="whisper-world" data-index="{{index}}" title="Whisper planet to players"><i class="fas fa-comment-dots"></i></button>{{/if}}
-              {{#if ../isGM}}<button type="button" data-ss-action="prompt-world" data-index="{{index}}" title="Prompt players with this planet report"><i class="fas fa-bell"></i></button>{{/if}}
-              {{#if ../isGM}}<button type="button" data-ss-action="remove-row" data-collection="worlds" data-index="{{index}}" title="Remove world"><i class="fas fa-trash"></i></button>{{/if}}
-            </div>
-          </div>
-          <div class="sta2e-ss-world-grid">
+          <div class="sta2e-ss-fields">
+            <label class="sta2e-ss-wide"><span>Name</span><input type="text" name="starSystem.worlds.{{index}}.name" value="{{name}}" placeholder="World" /></label>
+            <label class="sta2e-ss-wide"><span>Type</span><select name="starSystem.worlds.{{index}}.type" data-ss-type-change="world" data-index="{{index}}">{{#each typeOptions}}<option value="{{value}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}</select></label>
             <label><span>Orbit</span><input type="text" name="starSystem.worlds.{{index}}.orbit" value="{{orbit}}" placeholder="#" /></label>
-            <label><span>Parent</span><select name="starSystem.worlds.{{index}}.orbitParentNodeId" title="World orbit parent">{{#each orbitParentNodeOptions}}<option value="{{value}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}</select></label>
-            <label><span>Local AU</span><input type="number" name="starSystem.worlds.{{index}}.orbitalAU" value="{{orbitalAU}}" placeholder="1.0" min="0" step="0.01" title="Orbital distance from the selected parent in AU" /></label>
-            <label><span>Zone</span><select name="starSystem.worlds.{{index}}.zone" title="World zone">{{#each zoneOptions}}<option value="{{value}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}</select></label>
-            <label><span>Name</span><input type="text" name="starSystem.worlds.{{index}}.name" value="{{name}}" placeholder="World" /></label>
-            <label><span>Type</span><select name="starSystem.worlds.{{index}}.type" data-ss-type-change="world" data-index="{{index}}" title="World type">{{#each typeOptions}}<option value="{{value}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}</select></label>
-            <label><span>Atmosphere</span><select name="starSystem.worlds.{{index}}.atmosphere" title="Atmosphere">{{#each atmosphereOptions}}<option value="{{value}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}</select></label>
+            <label><span>Orbits</span><select name="starSystem.worlds.{{index}}.orbitParentNodeId">{{#each orbitParentNodeOptions}}<option value="{{value}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}</select></label>
+            <label><span>Distance AU</span><input type="number" name="starSystem.worlds.{{index}}.orbitalAU" value="{{orbitalAU}}" placeholder="1.0" min="0" step="0.01" data-tooltip="Orbital distance from the selected parent in AU" /></label>
+            <label><span>Zone</span><select name="starSystem.worlds.{{index}}.zone">{{#each zoneOptions}}<option value="{{value}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}</select></label>
+            <label><span>Atmosphere</span><select name="starSystem.worlds.{{index}}.atmosphere">{{#each atmosphereOptions}}<option value="{{value}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}</select></label>
             <label><span>Population</span><input type="text" name="starSystem.worlds.{{index}}.population" value="{{population}}" placeholder="Population" /></label>
+            <label><span>Rings</span><select name="starSystem.worlds.{{index}}.rings">{{#each ringOptions}}<option value="{{value}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}</select></label>
             <label><span>Moons</span><input type="number" name="starSystem.worlds.{{index}}.moons" value="{{moons}}" placeholder="0" min="0" step="1" /></label>
-            <label><span>Moon Types</span><input type="text" name="starSystem.worlds.{{index}}.moonTypes" value="{{moonTypes}}" placeholder="Moon types" /></label>
-            <label><span>Rings</span><select name="starSystem.worlds.{{index}}.rings" title="Rings">{{#each ringOptions}}<option value="{{value}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}</select></label>
             <label><span>Mass</span><input type="text" name="starSystem.worlds.{{index}}.mass" value="{{mass}}" placeholder="Mass" /></label>
             <label><span>Radius</span><input type="text" name="starSystem.worlds.{{index}}.radius" value="{{radius}}" placeholder="Radius" /></label>
             <label><span>Gravity</span><input type="text" name="starSystem.worlds.{{index}}.gravity" value="{{gravity}}" placeholder="Gravity" /></label>
-            <label class="sta2e-ss-image-field"><span>Image</span>{{#if image}}<img src="{{image}}" alt="" />{{/if}}<input type="text" name="starSystem.worlds.{{index}}.image" value="{{image}}" placeholder="Image path" /></label>
-            {{#if viewscreenImage}}<label class="sta2e-ss-image-field"><span>Viewscreen image</span><img src="{{viewscreenImage}}" alt="Planet viewscreen image" /><input type="text" readonly value="{{viewscreenImage}}" title="Saved viewscreen image path" /></label>{{/if}}
-            <label class="sta2e-ss-world-field--wide"><span>Notes</span><input type="text" name="starSystem.worlds.{{index}}.notes" value="{{notes}}" placeholder="Notes" /></label>
+            <label class="sta2e-ss-wide"><span>Moon types</span><input type="text" name="starSystem.worlds.{{index}}.moonTypes" value="{{moonTypes}}" placeholder="Moon types" /></label>
+            <label class="sta2e-ss-wide"><span>Image</span><input type="text" name="starSystem.worlds.{{index}}.image" value="{{image}}" placeholder="Image path" /></label>
+            {{#if viewscreenImage}}<label class="sta2e-ss-wide sta2e-ss-viewscreen"><span>Viewscreen</span><span class="sta2e-ss-thumb"><img src="{{viewscreenImage}}" alt="Planet viewscreen image" /></span><input type="text" readonly value="{{viewscreenImage}}" data-tooltip="Saved viewscreen image path" /></label>{{/if}}
+            <label class="sta2e-ss-full"><span>Notes</span><input type="text" name="starSystem.worlds.{{index}}.notes" value="{{notes}}" placeholder="Notes" /></label>
           </div>
-          <div class="sta2e-ss-moon-head">
-            <h5>Moons</h5>
-            {{#if ../isGM}}<button type="button" data-ss-action="add-moon" data-index="{{index}}" title="Add moon"><i class="fas fa-plus"></i></button>{{/if}}
-          </div>
-          <div class="sta2e-ss-moon-list">
+
+          <div class="sta2e-ss-moons">
+            <div class="sta2e-ss-list-head sta2e-ss-list-head--sub">
+              <h4>Moons</h4>
+              {{#if ../isGM}}<button type="button" data-ss-action="add-moon" data-index="{{index}}" data-tooltip="Add moon" aria-label="Add moon"><i class="fas fa-plus"></i></button>{{/if}}
+            </div>
             {{#each moonRecords}}
-            <div class="sta2e-ss-moon-row">
+            <details class="sta2e-ss-card sta2e-ss-moon" data-ss-card="moon-{{id}}" {{#unless name}}open{{/unless}}>
+              <summary class="sta2e-ss-card-head">
+                <span class="sta2e-ss-thumb sta2e-ss-thumb--round">{{#if image}}<img src="{{image}}" alt="" />{{/if}}</span>
+                <span class="sta2e-ss-card-title"><strong>{{#if name}}{{name}}{{else}}New moon{{/if}}</strong><small>{{type}}</small></span>
+                <span class="sta2e-ss-card-actions">
+                  {{#if ../../isGM}}<button type="button" data-ss-action="randomize-moon" data-index="{{../index}}" data-moon-index="{{index}}" data-tooltip="Randomize this moon" aria-label="Randomize"><i class="fas fa-dice-d20"></i></button>
+                  <button type="button" data-ss-action="procedural-moon" data-index="{{../index}}" data-moon-index="{{index}}" data-tooltip="Edit this moon in Planet Studio" aria-label="Planet Studio"><i class="fas fa-palette"></i></button>
+                  <button type="button" data-ss-action="remove-moon" data-index="{{../index}}" data-moon-index="{{index}}" data-tooltip="Remove moon" aria-label="Remove"><i class="fas fa-trash"></i></button>{{/if}}
+                </span>
+              </summary>
               <input type="hidden" name="starSystem.worlds.{{../index}}.moonRecords.{{index}}.id" value="{{id}}" />
               <input type="hidden" name="starSystem.worlds.{{../index}}.moonRecords.{{index}}.procedural" value="{{procedural}}" />
               <input type="hidden" name="starSystem.worlds.{{../index}}.moonRecords.{{index}}.sceneImage" value="{{sceneImage}}" />
@@ -234,29 +224,26 @@
               <input type="hidden" name="starSystem.worlds.{{../index}}.moonRecords.{{index}}.imageLayers.polarCap" value="{{imageLayers.polarCap}}" />
               <input type="hidden" name="starSystem.worlds.{{../index}}.moonRecords.{{index}}.imageLayers.cloud" value="{{imageLayers.cloud}}" />
               <input type="hidden" name="starSystem.worlds.{{../index}}.moonRecords.{{index}}.imageLayers.ring" value="{{imageLayers.ring}}" />
-              <label><span>Orbit</span><input type="text" name="starSystem.worlds.{{../index}}.moonRecords.{{index}}.orbit" value="{{orbit}}" placeholder="I" /></label>
-              <label><span>Light</span><select name="starSystem.worlds.{{../index}}.moonRecords.{{index}}.orbitParentNodeId" title="Moon lighting parent">{{#each orbitParentNodeOptions}}<option value="{{value}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}</select></label>
-              <label><span>Name</span><input type="text" name="starSystem.worlds.{{../index}}.moonRecords.{{index}}.name" value="{{name}}" placeholder="Moon" /></label>
-              <label><span>Type</span><select name="starSystem.worlds.{{../index}}.moonRecords.{{index}}.type" data-ss-type-change="moon" data-index="{{../index}}" data-moon-index="{{index}}" title="Moon type">{{#each typeOptions}}<option value="{{value}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}</select></label>
-              <label><span>Atmosphere</span><select name="starSystem.worlds.{{../index}}.moonRecords.{{index}}.atmosphere" title="Moon atmosphere">{{#each atmosphereOptions}}<option value="{{value}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}</select></label>
-              <label><span>Population</span><input type="text" name="starSystem.worlds.{{../index}}.moonRecords.{{index}}.population" value="{{population}}" placeholder="Population" /></label>
-              <label><span>Rings</span><select name="starSystem.worlds.{{../index}}.moonRecords.{{index}}.rings" title="Moon rings">{{#each ringOptions}}<option value="{{value}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}</select></label>
-              <label><span>Mass</span><input type="text" name="starSystem.worlds.{{../index}}.moonRecords.{{index}}.mass" value="{{mass}}" placeholder="Mass" /></label>
-              <label><span>Radius</span><input type="text" name="starSystem.worlds.{{../index}}.moonRecords.{{index}}.radius" value="{{radius}}" placeholder="Radius" /></label>
-              <label><span>Gravity</span><input type="text" name="starSystem.worlds.{{../index}}.moonRecords.{{index}}.gravity" value="{{gravity}}" placeholder="Gravity" /></label>
-              <label class="sta2e-ss-image-field"><span>Image</span>{{#if image}}<img src="{{image}}" alt="" />{{/if}}<input type="text" name="starSystem.worlds.{{../index}}.moonRecords.{{index}}.image" value="{{image}}" placeholder="Image path" /></label>
-              <label class="sta2e-ss-moon-field--wide"><span>Notes</span><input type="text" name="starSystem.worlds.{{../index}}.moonRecords.{{index}}.notes" value="{{notes}}" placeholder="Notes" /></label>
-              <div class="sta2e-ss-world-actions">
-                {{#if ../../isGM}}<button type="button" data-ss-action="randomize-moon" data-index="{{../index}}" data-moon-index="{{index}}" title="Randomize this moon"><i class="fas fa-dice-d20"></i></button>{{/if}}
-                {{#if ../../isGM}}<button type="button" data-ss-action="procedural-moon" data-index="{{../index}}" data-moon-index="{{index}}" title="Generate procedural moon artwork"><i class="fas fa-palette"></i></button>{{/if}}
-                {{#if ../../isGM}}<button type="button" data-ss-action="remove-moon" data-index="{{../index}}" data-moon-index="{{index}}" title="Remove moon"><i class="fas fa-trash"></i></button>{{/if}}
+              <div class="sta2e-ss-fields">
+                <label class="sta2e-ss-wide"><span>Name</span><input type="text" name="starSystem.worlds.{{../index}}.moonRecords.{{index}}.name" value="{{name}}" placeholder="Moon" /></label>
+                <label class="sta2e-ss-wide"><span>Type</span><select name="starSystem.worlds.{{../index}}.moonRecords.{{index}}.type" data-ss-type-change="moon" data-index="{{../index}}" data-moon-index="{{index}}">{{#each typeOptions}}<option value="{{value}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}</select></label>
+                <label><span>Orbit</span><input type="text" name="starSystem.worlds.{{../index}}.moonRecords.{{index}}.orbit" value="{{orbit}}" placeholder="I" /></label>
+                <label><span>Lit by</span><select name="starSystem.worlds.{{../index}}.moonRecords.{{index}}.orbitParentNodeId" data-tooltip="Moon lighting parent">{{#each orbitParentNodeOptions}}<option value="{{value}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}</select></label>
+                <label><span>Atmosphere</span><select name="starSystem.worlds.{{../index}}.moonRecords.{{index}}.atmosphere">{{#each atmosphereOptions}}<option value="{{value}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}</select></label>
+                <label><span>Population</span><input type="text" name="starSystem.worlds.{{../index}}.moonRecords.{{index}}.population" value="{{population}}" placeholder="Population" /></label>
+                <label><span>Rings</span><select name="starSystem.worlds.{{../index}}.moonRecords.{{index}}.rings">{{#each ringOptions}}<option value="{{value}}" {{#if selected}}selected{{/if}}>{{label}}</option>{{/each}}</select></label>
+                <label><span>Mass</span><input type="text" name="starSystem.worlds.{{../index}}.moonRecords.{{index}}.mass" value="{{mass}}" placeholder="Mass" /></label>
+                <label><span>Radius</span><input type="text" name="starSystem.worlds.{{../index}}.moonRecords.{{index}}.radius" value="{{radius}}" placeholder="Radius" /></label>
+                <label><span>Gravity</span><input type="text" name="starSystem.worlds.{{../index}}.moonRecords.{{index}}.gravity" value="{{gravity}}" placeholder="Gravity" /></label>
+                <label class="sta2e-ss-wide"><span>Image</span><input type="text" name="starSystem.worlds.{{../index}}.moonRecords.{{index}}.image" value="{{image}}" placeholder="Image path" /></label>
+                <label class="sta2e-ss-full"><span>Notes</span><input type="text" name="starSystem.worlds.{{../index}}.moonRecords.{{index}}.notes" value="{{notes}}" placeholder="Notes" /></label>
               </div>
-            </div>
+            </details>
             {{else}}
             <div class="sta2e-ss-empty">No individual moons logged.</div>
             {{/each}}
           </div>
-        </section>
+        </details>
         {{else}}
         <div class="sta2e-ss-empty">No major worlds logged.</div>
         {{/each}}
@@ -266,7 +253,7 @@
     <div class="tab sta2e-ss-tab" data-tab="features" data-group="primary">
       <div class="sta2e-ss-list-head">
         <h3>Sector Features</h3>
-        {{#if isGM}}<button type="button" data-ss-action="add-feature" title="Add feature"><i class="fas fa-plus"></i></button>{{/if}}
+        {{#if isGM}}<button type="button" data-ss-action="add-feature" data-tooltip="Add feature" aria-label="Add feature"><i class="fas fa-plus"></i></button>{{/if}}
       </div>
       <div class="sta2e-ss-table sta2e-ss-table--features">
         <div class="sta2e-ss-row sta2e-ss-row--head">
@@ -278,7 +265,7 @@
           <input type="text" name="starSystem.features.{{index}}.name" value="{{name}}" placeholder="Feature" />
           <input type="text" name="starSystem.features.{{index}}.category" value="{{category}}" placeholder="Category" />
           <input type="text" name="starSystem.features.{{index}}.notes" value="{{notes}}" placeholder="Notes" />
-          {{#if ../isGM}}<button type="button" data-ss-action="remove-row" data-collection="features" data-index="{{index}}" title="Remove feature"><i class="fas fa-trash"></i></button>{{/if}}
+          {{#if ../isGM}}<button type="button" data-ss-action="remove-row" data-collection="features" data-index="{{index}}" data-tooltip="Remove feature" aria-label="Remove"><i class="fas fa-trash"></i></button>{{/if}}
         </div>
         {{else}}
         <div class="sta2e-ss-empty">No features logged.</div>
@@ -289,7 +276,7 @@
     <div class="tab sta2e-ss-tab" data-tab="hazards" data-group="primary">
       <div class="sta2e-ss-list-head">
         <h3>Hazards</h3>
-        {{#if isGM}}<button type="button" data-ss-action="add-hazard" title="Add hazard"><i class="fas fa-plus"></i></button>{{/if}}
+        {{#if isGM}}<button type="button" data-ss-action="add-hazard" data-tooltip="Add hazard" aria-label="Add hazard"><i class="fas fa-plus"></i></button>{{/if}}
       </div>
       <div class="sta2e-ss-table sta2e-ss-table--hazards">
         <div class="sta2e-ss-row sta2e-ss-row--head">
@@ -301,7 +288,7 @@
           <input type="text" name="starSystem.hazards.{{index}}.name" value="{{name}}" placeholder="Hazard" />
           <input type="text" name="starSystem.hazards.{{index}}.severity" value="{{severity}}" placeholder="Minor, moderate, severe" />
           <input type="text" name="starSystem.hazards.{{index}}.notes" value="{{notes}}" placeholder="Effect or handling note" />
-          {{#if ../isGM}}<button type="button" data-ss-action="remove-row" data-collection="hazards" data-index="{{index}}" title="Remove hazard"><i class="fas fa-trash"></i></button>{{/if}}
+          {{#if ../isGM}}<button type="button" data-ss-action="remove-row" data-collection="hazards" data-index="{{index}}" data-tooltip="Remove hazard" aria-label="Remove"><i class="fas fa-trash"></i></button>{{/if}}
         </div>
         {{else}}
         <div class="sta2e-ss-empty">No hazards logged.</div>

@@ -1031,3 +1031,112 @@
 /* Pulse grenade count on the sheet row. */
 .sta2e-grenade-count { font-size: 11px; font-weight: 700; color: #ff9c00; white-space: nowrap; }
 .sta2e-grenade-count.is-empty { color: #cc4444; }
+
+/* ── Stage tab: Visual Novel Stage poses ─────────────────────────────────────
+   The preview uses the stage's own geometry (vn-stage.css): a figure is
+   bottom-anchored, 85% of the stage tall × its scale, offset by fractions of
+   the stage, so what the GM frames here is what the table sees. */
+
+.sta2e-ap-badge.is-stage { color: var(--ap-secondary); }
+
+.sta2e-ap-vn-editor .sta2e-ap-keys { align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+.sta2e-ap-vn-editor .sta2e-ap-keys button.is-primary {
+  width: auto;
+  padding: 0 12px;
+  border-radius: 14px;
+  background: var(--ap-primary);
+  color: var(--ap-bg);
+}
+.sta2e-ap-vn-editor .sta2e-ap-keys select { height: 28px; max-width: 180px; }
+.sta2e-ap-vn-editor .sta2e-ap-base-title { flex: 1 1 auto; min-width: 0; margin: 0; }
+
+.sta2e-ap-vn-preview {
+  position: relative;
+  margin: 0;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background: radial-gradient(ellipse at 50% 30%, #1b2233 0%, #05070c 75%);
+  border: 1px solid var(--ap-border-dim);
+  border-radius: 14px 0 14px 0;
+}
+.sta2e-ap-vn-preview.is-drop { border-color: var(--ap-primary); box-shadow: 0 0 0 2px var(--ap-primary); }
+.sta2e-ap-vn-preview .sta2e-ap-stage-empty { position: absolute; inset: 0; justify-content: center; }
+.sta2e-ap-vn-floor {
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  height: 18%;
+  background: linear-gradient(to top, rgba(255, 255, 255, 0.07), transparent);
+  border-top: 1px dashed rgba(255, 255, 255, 0.12);
+  pointer-events: none;
+}
+.sta2e-ap-vn-figure {
+  position: absolute;
+  left: calc(50% + var(--vn-x, 0) * 100%);
+  bottom: calc(var(--vn-y, 0) * 100%);
+  height: calc(85% * var(--vn-s, 1));
+  transform: translateX(-50%) scaleX(var(--vn-flip, 1));
+  transform-origin: 50% 100%;
+  pointer-events: none;
+}
+.sta2e-ap-vn-figure img,
+.sta2e-ap-vn-figure video {
+  height: 100%;
+  width: auto;
+  max-width: none;
+  border: none;
+  object-fit: contain;
+  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.8));
+}
+
+.sta2e-ap-vn-strip {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+.sta2e-ap-vn-thumb {
+  position: relative;
+  flex: 0 0 76px;
+  height: 104px;
+  padding: 4px 4px 18px;
+  background: var(--ap-stage-bg);
+  border: 1px solid var(--ap-border-dim);
+  border-radius: 10px 0 10px 0;
+  overflow: hidden;
+}
+.sta2e-ap-vn-thumb.is-selected { border-color: var(--ap-primary); box-shadow: 0 0 0 1px var(--ap-primary); }
+.sta2e-ap-vn-thumb img,
+.sta2e-ap-vn-thumb video { width: 100%; height: 100%; object-fit: contain; border: none; }
+.sta2e-ap-vn-thumb span {
+  position: absolute;
+  left: 2px; right: 2px; bottom: 2px;
+  overflow: hidden;
+  font-size: 10px;
+  line-height: 14px;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ap-text);
+}
+.sta2e-ap-vn-star { position: absolute; top: 4px; right: 4px; color: var(--ap-yellow); font-size: 10px; }
+
+.sta2e-ap-vn-controls { display: flex; flex-direction: column; gap: 8px; }
+.sta2e-ap-vn-range {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) 48px;
+  align-items: center;
+  gap: 10px;
+}
+.sta2e-ap-vn-range input[type="range"] { width: 100%; accent-color: var(--ap-primary); }
+.sta2e-ap-vn-range output { color: var(--ap-text-bright); font-weight: 700; text-align: right; }
+.sta2e-ap-vn-controls > button {
+  align-self: flex-start;
+  height: 26px;
+  padding: 0 10px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid transparent;
+  border-radius: 13px;
+  color: var(--ap-text);
+  font-size: 11px;
+}
+.sta2e-ap-vn-controls > button:hover { border-color: var(--ap-primary); color: var(--ap-text-bright); }

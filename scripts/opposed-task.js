@@ -100,6 +100,33 @@ function _cloneAppliedTraitEffects(effects = []) {
     }));
 }
 
+/**
+ * The actor that stands for one side of the task: that side's token's own
+ * actor when the card carries a token id, the world actor otherwise. An unlinked
+ * (wildcard) ship marked NPC on its token's sheet keeps `isNpcShip` in its
+ * actor delta only, so the world actor read it as a player ship — the player
+ * roller opened and the margin was paid as Momentum instead of Threat.
+ * The token may be on a scene this client is not viewing, so every scene is
+ * searched, and only a token of the same actor counts.
+ */
+function _opposedSideActor(taskData, side) {
+  const sideData = side === "defender" ? taskData?.defender : taskData?.attacker;
+  const actorId = sideData?.actorId ?? null;
+  const tokenId = side === "defender"
+    ? taskData?.combat?.defenderTokenId
+    : taskData?.combat?.attackerTokenId;
+  const ofActor = a => (a && (!actorId || a.id === actorId)) ? a : null;
+  if (tokenId) {
+    const live = ofActor(canvas?.tokens?.get(tokenId)?.actor);
+    if (live) return live;
+    for (const scene of game.scenes ?? []) {
+      const a = ofActor(scene.tokens?.get(tokenId)?.actor);
+      if (a) return a;
+    }
+  }
+  return actorId ? (game.actors.get(actorId) ?? null) : null;
+}
+
 function _opposedSideRollingActor(sideData = {}) {
   const rollData = sideData?.rollData ?? {};
   const actorId = rollData.officerActorId ?? rollData.actorId ?? sideData.actorId ?? null;
@@ -691,7 +718,7 @@ function _renderCardHtml(d) {
 
     const winnerSideData = rewardSide === "attacker" ? d.attacker : d.defender;
     const winnerName = _esc(winnerSideData?.actorName ?? "");
-    const winnerActor = winnerSideData?.actorId ? game.actors.get(winnerSideData.actorId) : null;
+    const winnerActor = winnerSideData?.actorId ? _opposedSideActor(d, rewardSide) : null;
     const winnerProfile = winnerActor ? _getOpposedActorProfile(winnerActor) : null;
     const winnerPool = _opposedRewardPool(winnerActor, winnerProfile);
     const poolLabel = _opposedPoolLabel(winnerPool);
@@ -1024,7 +1051,7 @@ async function _handleRollClick(message, taskId, side) {
     return;
   }
 
-  const actor = game.actors.get(sideData.actorId);
+  const actor = _opposedSideActor(taskData, side);
   if (!actor) {
     ui.notifications.error("STA2e Toolkit: Actor not found for this roll.");
     return;
@@ -1320,7 +1347,7 @@ function _renderOpposedPoolReward(taskData, side, amount) {
   if (!amount || amount <= 0) return "";
 
   const sideData = side === "defender" ? taskData.defender : taskData.attacker;
-  const actor = sideData?.actorId ? game.actors.get(sideData.actorId) : null;
+  const actor = sideData?.actorId ? _opposedSideActor(taskData, side) : null;
   const profile = actor ? _getOpposedActorProfile(actor) : null;
   if (!profile) return "";
 
@@ -1423,7 +1450,7 @@ export async function applyOpposedRollResult({ messageId, taskId, side, successe
     const winnerSideKey = passed ? "attacker" : "defender";
     const winnerSideData = passed ? taskData.attacker : taskData.defender;
     if (rewardAmount > 0 && winnerSideData?.actorId) {
-      const winnerActor = game.actors.get(winnerSideData.actorId);
+      const winnerActor = _opposedSideActor(taskData, winnerSideKey);
       if (winnerActor) {
         const profile = _getOpposedActorProfile(winnerActor);
         const pool = _opposedRewardPool(winnerActor, profile);
@@ -1469,7 +1496,7 @@ export async function applyOpposedRollResult({ messageId, taskId, side, successe
       || !!trackerMessageId;
 
     if (reward > 0 && (!passed || !attackerAlreadyReported)) {
-      const winnerActor = winnerData?.actorId ? game.actors.get(winnerData.actorId) : null;
+      const winnerActor = winnerData?.actorId ? _opposedSideActor(taskData, winnerSide) : null;
       if (reward > 0 && winnerActor) {
         const pool = _opposedRewardPool(winnerActor);
         const speakerToken = winnerSide === "attacker" && taskData.combat?.attackerTokenId
@@ -1514,7 +1541,7 @@ export async function applyOpposedRollResult({ messageId, taskId, side, successe
       ? (canvas.tokens?.get(taskData.combat.defenderTokenId) ?? null)
       : null;
     const defenderActor = speakerToken?.actor
-      ?? (defenderData.actorId ? game.actors.get(defenderData.actorId) : null);
+      ?? (defenderData.actorId ? _opposedSideActor(taskData, "defender") : null);
     if (reward > 0 && defenderActor) {
       const pool = _opposedRewardPool(defenderActor);
       const bonus = _opposedSideBonusMomentum(defenderData, true);
@@ -1620,6 +1647,8 @@ async function _resolveStarshipOpposedAttack(taskData, { rollData = null, tracke
   const attackerBonusMomentum = _opposedSideBonusMomentum(taskData.attacker, isHit);
   const defenderBonusMomentum = _opposedSideBonusMomentum(taskData.defender, !isHit);
   await CombatHUD.resolveShipAttack(attackerToken, weapon, isHit, {
+    // The attacker's roll carries the squad it was made as (squad.js).
+    squad: rollData?.weaponContext?.squad ?? weaponContext.squad ?? null,
     salvoMode: weaponContext.salvoMode ?? "area",
     rapidFireBonus: combat.hasRapidFireTorpedo && weaponContext.isTorpedo ? 1 : 0,
     calibrateWeaponsBonus,
