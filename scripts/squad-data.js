@@ -129,3 +129,30 @@ export function purchaseLimits({ squad = false, freeDie = false } = {}) {
     ? { slots: 5, maxExtra: 3, thresholds: [0, 2, 5] }
     : { slots: 6, maxExtra: 3, thresholds: [0, 1, 3, 6] };
 }
+
+/** Gap between squadron members setting off after the leader (ms). */
+export const FOLLOW_STEP_MS = 180;
+
+/**
+ * Where each member of a squadron flies when one of them moves: the mover's
+ * destination plus the member's own offset from the mover, so the formation
+ * keeps its shape. Members set off one after another, FOLLOW_STEP_MS apart.
+ * All points are token centres.
+ * @param {{x:number,y:number}} leaderCenter
+ * @param {{x:number,y:number}} destination  the leader's destination centre
+ * @param {Array<{id:string, center:{x:number,y:number}}>} members  the others
+ * @returns {Array<{id:string, destination:{x:number,y:number}, delayMs:number}>}
+ */
+export function squadFollowPlan(leaderCenter, destination, members) {
+  if (!leaderCenter || !destination) return [];
+  const dx = Number(destination.x) - Number(leaderCenter.x);
+  const dy = Number(destination.y) - Number(leaderCenter.y);
+  if (!Number.isFinite(dx) || !Number.isFinite(dy)) return [];
+  return Array.from(members ?? [])
+    .filter(m => m?.id && Number.isFinite(m.center?.x) && Number.isFinite(m.center?.y))
+    .map((m, i) => ({
+      id: m.id,
+      destination: { x: m.center.x + dx, y: m.center.y + dy },
+      delayMs: (i + 1) * FOLLOW_STEP_MS,
+    }));
+}

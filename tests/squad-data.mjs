@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 
 const { squadAttackBonus, squadBonusLabel, checkSquadGroup, purchaseLimits, SQUAD_MAX_PURCHASED_DICE,
-  volleySchedule, VOLLEY_STEP_MS, VOLLEY_JITTER_MS, squadExtraHitCost } = await import('../scripts/squad-data.js');
+  volleySchedule, VOLLEY_STEP_MS, VOLLEY_JITTER_MS, squadExtraHitCost, squadFollowPlan, FOLLOW_STEP_MS } = await import('../scripts/squad-data.js');
 
 // ── Hit bonus ──────────────────────────────────────────────────────────────
 // Ground: +1 Severity for every two NPCs in the squad.
@@ -75,6 +75,19 @@ assert.deepEqual(volleySchedule(0), { delays: [], leaderAt: 0 }, 'no members: th
     assert.ok(d >= i * VOLLEY_STEP_MS && d <= i * VOLLEY_STEP_MS + VOLLEY_JITTER_MS, 'jitter stays inside its spread');
   });
   assert.ok(leaderAt > Math.max(...delays), 'the impact shot is always last');
+}
+
+// ── A squadron follows its leader, keeping formation ─────────────────────
+{
+  const plan = squadFollowPlan({ x: 100, y: 100 }, { x: 600, y: 300 }, [
+    { id: 'B', center: { x: 200, y: 100 } },   // a square to starboard
+    { id: 'C', center: { x: 100, y: 250 } },   // astern
+  ]);
+  assert.deepEqual(plan.map(f => f.destination), [{ x: 700, y: 300 }, { x: 600, y: 450 }], 'same move, offsets kept');
+  assert.deepEqual(plan.map(f => f.delayMs), [FOLLOW_STEP_MS, 2 * FOLLOW_STEP_MS], 'one after another');
+  assert.deepEqual(squadFollowPlan({ x: 0, y: 0 }, { x: 1, y: 1 }, []), [], 'no one else, nothing to plan');
+  assert.deepEqual(squadFollowPlan(null, { x: 1, y: 1 }, [{ id: 'B', center: { x: 0, y: 0 } }]), []);
+  assert.equal(squadFollowPlan({ x: 0, y: 0 }, { x: 1, y: 1 }, [{ id: 'B', center: { x: NaN, y: 0 } }]).length, 0, 'a member with no position is skipped');
 }
 
 console.log('squad-data: all assertions passed');

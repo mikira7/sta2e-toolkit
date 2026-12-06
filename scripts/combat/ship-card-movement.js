@@ -29,6 +29,8 @@ import {
   getWarpStretchTipOffset,
 } from "../warp-stretch-vfx.js";
 import { isSceneHeadingLocked, isSceneAtWarp } from "../scene-warp.js";
+import { getSquadMembers, squadKindOf } from "../squad.js";
+import { squadFollowPlan } from "../squad-data.js";
 
 /**
  * Drop `rotation` from a movement update while the scene holds a formation
@@ -468,9 +470,49 @@ function _distanceTrailTailMs(from, to) {
   return Math.round(_clampNumber(squares * 45, 80, 450));
 }
 
-export async function runImpulseEngageCard(payload, destination) {
+// ── Squadron follow ──────────────────────────────────────────────────────────
+// Under the optional squad rule, a squadron moves as one: when any member flies
+// Impulse or Warp, every other living member makes the same move to the same
+// destination plus its own offset from the mover, so the formation holds. Each
+// follower flies its own run (arc, trail, jump flash), a beat after the one
+// before (squadFollowPlan). Downed members (isOutOfAction) stay where they are.
+// The runners are the only place both moves happen, so every caller — the
+// Combat HUD, the socket relay, the Token HUD — gets it.
+async function _withSquadFollowers(payload, destination, runOne) {
   const tok = getCardShipToken(payload);
-  const impulseSound = game.settings.get("sta2e-toolkit", "sndImpulseEngage") ?? "";
+  let plan = [];
+  try {
+    if (squadKindOf(tok.actor) === "ship") {
+      const others = getSquadMembers(tok.document).filter(d => d.id !== tok.document.id)
+        .map(d => canvas.tokens?.get(d.id)).filter(Boolean);
+      plan = squadFollowPlan(tok.center, destination, others.map(t => ({ id: t.id, center: t.center })));
+    }
+  } catch (err) {
+    console.warn("STA2e Toolkit | squadron follow skipped:", err);
+  }
+  const runs = [runOne(payload, destination, { follower: false })];
+  for (const f of plan) {
+    runs.push((async () => {
+      await new Promise(r => setTimeout(r, f.delayMs));
+      if (!canvas.tokens?.get(f.id)) return;
+      await runOne({ ...payload, tokenId: f.id }, f.destination, { follower: true });
+    })().catch(err => console.warn("STA2e Toolkit | squadron member move failed:", err)));
+  }
+  await Promise.all(runs);
+}
+
+export function runImpulseEngageCard(payload, destination) {
+  return _withSquadFollowers(payload, destination, _runImpulseEngage);
+}
+
+export function runWarpEngageCard(payload, destination) {
+  return _withSquadFollowers(payload, destination, _runWarpEngage);
+}
+
+async function _runImpulseEngage(payload, destination, { follower = false } = {}) {
+  const tok = getCardShipToken(payload);
+  // A follower flies in silence: one engine sound for the squadron, not one per ship.
+  const impulseSound = follower ? "" : (game.settings.get("sta2e-toolkit", "sndImpulseEngage") ?? "");
   const startPos = { x: tok.x, y: tok.y };
   const startOrigin = tok.center ?? { x: tok.x + tok.w / 2, y: tok.y + tok.h / 2 };
   const finalDestination = normalizeShipDestination(tok, destination);
@@ -583,7 +625,7 @@ async function _runWarpStationChange(tok, startPosition, startOrigin, finalDesti
   }
 }
 
-export async function runWarpEngageCard(payload, destination) {
+async function _runWarpEngage(payload, destination) {
   const tok = getCardShipToken(payload);
   const startPosition = { x: tok.x, y: tok.y };
   const startOrigin = tok.center ?? { x: tok.x + tok.w / 2, y: tok.y + tok.h / 2 };
