@@ -1358,6 +1358,12 @@
 .sta2e-planet-generator canvas { width: 256px; height: auto; max-width: 100%; }
 .sta2e-planet-generator p { margin: 0; font-size: 12px; }
 
+.sta2e-ss-scene-dialog {
+  max-height: calc(100vh - 250px);
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
 .sta2e-ss-scene-dialog h4 {
   margin: 10px 0 6px;
   border: none;

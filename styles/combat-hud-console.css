@@ -1,0 +1,672 @@
+/*
+ * sta2e-toolkit | combat-hud-console.css
+ *
+ * Shape for the console Combat HUD (scripts/combat/combat-hud-console.js;
+ * design source docs/combat-hud-mockups.html, Concept A). The frame is the TNG
+ * Bracket Console's own `.tbc` rules from task-card-tng.css, slimmed here; the
+ * rest is the HUD's readout, tabs, breadcrumb, screen and keys.
+ *
+ * Colour: every key's colour arrives inline as `--k`; the frame's as `--tbc-c`.
+ * Text, outlines and the side arms come from the `.tbc` variables, which the
+ * `.tbc[data-theme="lcars-fc"]` block in task-card-tng.css already retints.
+ *
+ * Everything is under `.sta2e-chx`, which only the console puts on the HUD
+ * root, so the classic HUD (same root element, other themes) is untouched.
+ */
+
+.sta2e-chx {
+  --tbc-arm: 6px;
+  --tbc-bar: 6px;
+  --tbc-brk-h: 18px;
+  --chx-dim: #b78a20;
+  --chx-rule: #2a2416;
+  --chx-off: #5a5650;
+  --chx-lit: #ffef3a;
+  --chx-panel: #0b0906;
+  position: fixed;
+  z-index: 9999;
+  width: 290px;
+  flex-direction: column;
+  box-sizing: border-box;
+  font-family: "STA2e Antonio", "Arial Narrow", sans-serif;
+  color: var(--tbc-ink);
+  background: #000;
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.85);
+  user-select: none;
+}
+.sta2e-chx[data-theme="lcars-fc"] {
+  --chx-dim: #7f8db0;
+  --chx-rule: #1a2032;
+  --chx-off: #4a5060;
+  --chx-panel: #070a12;
+}
+.sta2e-chx *,
+.sta2e-chx *::before,
+.sta2e-chx *::after { box-sizing: border-box; }
+.sta2e-chx button {
+  font-family: inherit;
+  margin: 0;
+  line-height: 1.05;
+}
+
+/* ── Frame ───────────────────────────────────────────────────────────────── */
+.sta2e-chx .chx-head { cursor: grab; }
+.sta2e-chx .chx-head .tbc-title {
+  max-width: 72%;
+  font-size: 16px;
+  line-height: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  overflow-wrap: normal;
+}
+.sta2e-chx .chx-body {
+  position: relative;
+  z-index: 1;
+  padding: 0 calc(var(--tbc-arm) + 7px);
+}
+
+/* Icons: 24 x 24 line art in currentColor. */
+.sta2e-chx .chx-i {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.sta2e-chx .chx-glyph {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  background: currentColor;
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+}
+/* An item's own art: full colour, so it sits on a dark tile. */
+.sta2e-chx .chx-art {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border-radius: 4px;
+  background: #000 center / contain no-repeat;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.18);
+}
+.sta2e-chx .chx-art--off { filter: grayscale(1); opacity: 0.45; }
+
+/* ── Sub line: designation and the header controls ───────────────────────── */
+.sta2e-chx .chx-subline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 20px;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--tbc-c2);
+}
+.sta2e-chx .chx-subline > span:first-child {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sta2e-chx .chx-ctls { display: flex; gap: 3px; flex: none; }
+.sta2e-chx .chx-ctl {
+  height: 17px;
+  min-width: 22px;
+  padding: 0 5px;
+  border: 2px solid var(--tbc-c2);
+  border-radius: 9px;
+  background: #000;
+  color: var(--tbc-c2);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+}
+.sta2e-chx .chx-ctl:hover { filter: brightness(1.25); }
+.sta2e-chx .chx-ctl.on { background: var(--tbc-c2); color: #000; }
+
+/* ── Readout ─────────────────────────────────────────────────────────────── */
+.sta2e-chx .chx-read {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px 10px;
+  padding: 2px 2px 5px;
+  font-size: 12px;
+}
+.sta2e-chx .chx-read > div {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.sta2e-chx .chx-read > div > span:first-child {
+  flex: none;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--chx-dim);
+}
+.sta2e-chx .chx-read b { margin-left: auto; color: #fff; font-weight: 600; }
+.sta2e-chx .chx-segs { display: inline-flex; gap: 2px; min-width: 0; overflow: hidden; }
+.sta2e-chx .chx-segs i { flex: none; width: 6px; height: 9px; border-radius: 1px; background: var(--g); }
+.sta2e-chx .chx-segs i.off { background: var(--tbc-seg-off); }
+.sta2e-chx .chx-rsv {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--chx-dim);
+}
+.sta2e-chx .chx-rsv i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 2px solid var(--chx-dim);
+}
+.sta2e-chx .chx-rsv.on { color: var(--tbc-cost); }
+.sta2e-chx .chx-rsv.on i { background: var(--tbc-pass); border-color: var(--tbc-pass); }
+.sta2e-chx .chx-breach {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--tbc-fail);
+  cursor: pointer;
+  animation: chx-pulse 1s ease-in-out infinite alternate;
+}
+@keyframes chx-pulse { from { opacity: 1; } to { opacity: 0.45; } }
+.sta2e-chx .chx-thr button {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: var(--tbc-c2);
+  color: #000;
+  font-size: 12px;
+  cursor: pointer;
+}
+.sta2e-chx .chx-thr b { margin: 0 2px; }
+.sta2e-chx .chx-turn {
+  grid-column: 1 / -1;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--chx-dim);
+}
+.sta2e-chx .chx-turn > span:last-child { margin-left: auto; }
+.sta2e-chx .chx-turn b { margin-left: 3px; }
+.sta2e-chx .chx-pip { display: inline-flex; align-items: center; gap: 4px; }
+.sta2e-chx .chx-pip i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 2px solid var(--g);
+}
+.sta2e-chx .chx-pip.on { color: var(--g); }
+.sta2e-chx .chx-pip.on i { background: var(--g); }
+
+/* ── Mode tabs ───────────────────────────────────────────────────────────── */
+.sta2e-chx .chx-tabs {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 3px;
+  margin-bottom: 4px;
+}
+.sta2e-chx .chx-tab {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 2px;
+  border: 2px solid var(--k);
+  border-radius: 4px;
+  background: #000;
+  color: var(--k);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+  overflow: hidden;
+}
+.sta2e-chx .chx-tab:first-child { border-radius: 13px 4px 4px 13px; }
+.sta2e-chx .chx-tab:last-child { border-radius: 4px 13px 13px 4px; }
+.sta2e-chx .chx-tab.on { background: var(--k); color: #000; }
+.sta2e-chx .chx-tab:not(.on):hover { filter: brightness(1.25); }
+
+/* ── Breadcrumb ──────────────────────────────────────────────────────────── */
+.sta2e-chx .chx-crumb {
+  display: flex;
+  align-items: stretch;
+  height: 24px;
+  margin-bottom: 4px;
+  font-size: 13px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.sta2e-chx .chx-back {
+  display: flex;
+  align-items: center;
+  padding: 0 8px 0 10px;
+  border: 0;
+  border-radius: 12px 0 0 12px;
+  background: var(--k);
+  color: #000;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.sta2e-chx .chx-back:hover { filter: brightness(1.15); }
+.sta2e-chx .chx-path {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 0 10px;
+  border: 2px solid var(--k);
+  border-left: 0;
+  border-radius: 0 12px 12px 0;
+  color: var(--k);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.sta2e-chx .chx-path em { font-style: normal; color: var(--chx-dim); }
+.sta2e-chx .chx-path > span:not(.chx-who) { overflow: hidden; text-overflow: ellipsis; }
+.sta2e-chx .chx-who {
+  margin-left: auto;
+  padding-left: 6px;
+  font-size: 12px;
+  letter-spacing: 0.02em;
+  text-transform: none;
+  color: #fff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ── Screen ──────────────────────────────────────────────────────────────── */
+/* Fixed height, so the HUD keeps its size at every level; only this scrolls. */
+.sta2e-chx .chx-scr {
+  height: 300px;
+  padding: 1px 2px 4px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--chx-dim) #000;
+}
+/* With a breadcrumb up the screen gives up the crumb's 28px, so the HUD never
+   changes height between levels. */
+.sta2e-chx .chx-crumb + .chx-scr { height: 272px; }
+.sta2e-chx .chx-pending:empty { display: none; }
+.sta2e-chx .chx-pending { margin-bottom: 4px; }
+.sta2e-chx .chx-lbl {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 3px;
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--chx-dim);
+}
+.sta2e-chx .chx-lbl::after {
+  content: "";
+  flex: 1;
+  height: 2px;
+  background: var(--chx-rule);
+  order: 1;
+}
+.sta2e-chx .chx-lbl .chx-mini { order: 2; }
+.sta2e-chx .chx-mini {
+  height: 17px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--tbc-c2);
+  color: #000;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.sta2e-chx .chx-grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+.sta2e-chx .chx-grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+.sta2e-chx .chx-grid4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+.sta2e-chx .chx-list { display: flex; flex-direction: column; gap: 3px; }
+.sta2e-chx .chx-none,
+.sta2e-chx .chx-target {
+  margin: 2px 0 5px;
+  font-size: 12px;
+  color: var(--chx-dim);
+}
+.sta2e-chx .chx-target b { color: #fff; font-weight: 500; }
+
+/* ── Keys ────────────────────────────────────────────────────────────────── */
+/* A task key: icon over label. Major keys are rounded in the station colour;
+   minor keys are cut on the diagonal in tan. */
+.sta2e-chx .chx-key {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 0;
+  min-height: 50px;
+  padding: 5px 3px 4px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--k);
+  color: #000;
+  font-size: 12px;
+  line-height: 1.05;
+  text-align: center;
+  cursor: pointer;
+}
+.sta2e-chx .chx-key .chx-i { width: 21px; height: 21px; stroke-width: 2; }
+.sta2e-chx .chx-key > span:not(.chx-more):not(.chx-badge) { max-width: 100%; overflow-wrap: anywhere; }
+.sta2e-chx .chx-key:hover { filter: brightness(1.15); }
+.sta2e-chx .chx-key.minor { border-radius: 4px 14px 4px 14px; }
+.sta2e-chx .chx-key.lit { background: var(--chx-lit); box-shadow: 0 0 8px rgba(255, 239, 58, 0.6); }
+.sta2e-chx .chx-key.off { background: var(--chx-off); color: #1d1b18; cursor: not-allowed; filter: none; }
+.sta2e-chx .chx-key.warn { box-shadow: inset 0 0 0 2px var(--tbc-fail); }
+.sta2e-chx .chx-more { position: absolute; top: 3px; right: 5px; font-size: 9px; }
+.sta2e-chx .chx-badge { position: absolute; top: 2px; left: 5px; font-size: 11px; font-weight: 700; }
+
+/* Station keys: the module's station glyph, the station, the officer. */
+.sta2e-chx .chx-sta { min-height: 58px; }
+.sta2e-chx .chx-sta small {
+  max-width: 100%;
+  font-size: 10px;
+  opacity: 0.75;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* The First Officer's seat: Command's colour, striped, with a seat number. */
+.sta2e-chx .chx-sta.fo {
+  background: repeating-linear-gradient(135deg, var(--k) 0 10px, rgba(255, 255, 255, 0.28) 10px 12px), var(--k);
+}
+.sta2e-chx .chx-sta.fo::after {
+  content: "2";
+  position: absolute;
+  top: 3px;
+  right: 5px;
+  font-size: 9px;
+  font-weight: 700;
+}
+
+/* Rows: an outlined stadium, icon or item art at the left, a value at the right. */
+.sta2e-chx .chx-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  min-height: 30px;
+  padding: 2px 10px;
+  border: 2px solid var(--k);
+  border-radius: 14px;
+  background: #000;
+  color: var(--k);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.sta2e-chx .chx-row > span:not(.chx-art) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sta2e-chx .chx-row b { margin-left: auto; flex: none; font-size: 12px; font-weight: 600; }
+.sta2e-chx .chx-row:hover { filter: brightness(1.2); }
+.sta2e-chx .chx-row.fill { background: var(--k); color: #000; }
+.sta2e-chx .chx-row.lit { background: var(--chx-lit); border-color: var(--chx-lit); color: #000; }
+.sta2e-chx .chx-row.off { border-color: var(--chx-off); color: var(--chx-off); cursor: not-allowed; filter: none; }
+
+.sta2e-chx .chx-chip {
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px;
+  border: 2px solid var(--k);
+  border-radius: 12px;
+  background: #000;
+  color: var(--k);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.sta2e-chx .chx-chip:hover { filter: brightness(1.2); }
+.sta2e-chx .chx-chip.lit { background: var(--chx-lit); border-color: var(--chx-lit); color: #000; }
+.sta2e-chx .chx-sys { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; }
+
+/* A note strip: a declared assist, with its cancel key. */
+.sta2e-chx .chx-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 3px;
+  padding: 3px 6px 3px 8px;
+  border-left: 5px solid var(--k);
+  border-radius: 0 10px 10px 0;
+  background: var(--chx-panel);
+  font-size: 12px;
+  color: var(--k);
+}
+.sta2e-chx .chx-note button {
+  border: 0;
+  background: none;
+  color: var(--chx-dim);
+  font-size: 12px;
+  cursor: pointer;
+}
+.sta2e-chx .chx-note button:hover { color: var(--tbc-fail); }
+
+/* The weapon at the head of its options. */
+.sta2e-chx .chx-wpn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 5px;
+  padding: 4px 8px 4px 6px;
+  border-left: 6px solid var(--tbc-c3);
+  border-radius: 0 12px 12px 0;
+  background: var(--chx-panel);
+}
+.sta2e-chx .chx-wpn .chx-art { width: 34px; height: 34px; }
+.sta2e-chx .chx-wpn > div { display: flex; flex-direction: column; min-width: 0; }
+.sta2e-chx .chx-wpn b { color: #fff; font-size: 14px; font-weight: 600; }
+.sta2e-chx .chx-wpn small { font-size: 11px; color: var(--chx-dim); }
+
+/* ── Readout line ────────────────────────────────────────────────────────── */
+.sta2e-chx .chx-foot {
+  height: 36px;
+  padding: 5px 2px 2px;
+  font-size: 11.5px;
+  line-height: 1.25;
+  color: var(--tbc-c2);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.sta2e-chx .chx-foot b {
+  color: var(--tbc-c);
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+/* ── Systems tab ─────────────────────────────────────────────────────────── */
+/* Shield bubbles: one per point of maximum shields, click to set. */
+.sta2e-chx .chx-shd { margin-bottom: 5px; }
+.sta2e-chx .chx-shd-h {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-bottom: 4px;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--chx-dim);
+}
+.sta2e-chx .chx-shd-h b { color: #fff; font-size: 14px; font-weight: 600; letter-spacing: 0.02em; }
+.sta2e-chx .chx-shd-h span { margin-left: auto; color: var(--g); }
+.sta2e-chx .chx-bubs { display: flex; flex-wrap: wrap; gap: 4px; }
+.sta2e-chx .chx-bub {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 2px solid var(--g);
+  border-radius: 50%;
+  background: transparent;
+  opacity: 0.45;
+  cursor: pointer;
+}
+.sta2e-chx .chx-bub.on { background: var(--g); opacity: 1; box-shadow: 0 0 5px var(--g); }
+.sta2e-chx .chx-bub:hover:not(:disabled) { opacity: 0.8; }
+.sta2e-chx .chx-bub:disabled { cursor: default; }
+
+/* Reserve Power is one lamp: in 2e the ship has it or it does not. */
+.sta2e-chx .chx-lamps { display: flex; gap: 4px; margin-bottom: 2px; }
+.sta2e-chx .chx-lamp {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 22px;
+  padding: 0 9px;
+  border: 2px solid var(--k);
+  border-radius: 11px;
+  background: #000;
+  color: var(--k);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.sta2e-chx .chx-lamp i { flex: none; width: 10px; height: 10px; border: 2px solid currentColor; border-radius: 50%; }
+.sta2e-chx .chx-lamp b { margin-left: auto; font-weight: 600; letter-spacing: 0.04em; }
+.sta2e-chx .chx-lamp.on { background: var(--k); color: #000; }
+.sta2e-chx .chx-lamp.on i { background: #000; border-color: #000; }
+.sta2e-chx .chx-shk {
+  flex: none;
+  height: 22px;
+  padding: 0 10px;
+  border: 2px solid var(--chx-off);
+  border-radius: 11px;
+  background: #000;
+  color: var(--chx-off);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.sta2e-chx .chx-shk.on { border-color: var(--k); background: var(--k); color: #fff; }
+.sta2e-chx .chx-lamp:disabled, .sta2e-chx .chx-shk:disabled, .sta2e-chx div.chx-lamp { cursor: default; }
+.sta2e-chx .chx-lamp:hover:not(:disabled), .sta2e-chx .chx-shk:hover:not(:disabled) { filter: brightness(1.2); }
+
+/* A system: name and rating, breach diamonds, state, the GM's − / +. */
+.sta2e-chx .chx-sysc {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  padding: 3px 6px 3px 7px;
+  border: 2px solid var(--chx-rule);
+  border-left: 5px solid var(--k);
+  border-radius: 4px 12px 4px 12px;
+  background: #000;
+}
+.sta2e-chx .chx-sysc.hurt { border-color: var(--k); }
+.sta2e-chx .chx-sysc.dead { border-color: var(--k); background: rgba(217, 34, 34, 0.16); }
+.sta2e-chx .chx-sysc-h {
+  display: flex;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 12px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--tbc-c2);
+}
+.sta2e-chx .chx-sysc-h span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sta2e-chx .chx-sysc.dead .chx-sysc-h span { text-decoration: line-through; color: var(--k); }
+.sta2e-chx .chx-sysc-h b { color: #fff; font-weight: 600; }
+.sta2e-chx .chx-sysc-b { display: flex; align-items: center; gap: 4px; min-height: 16px; }
+.sta2e-chx .chx-brs { display: inline-flex; gap: 3px; flex: none; }
+.sta2e-chx .chx-brs i {
+  width: 7px;
+  height: 7px;
+  margin: 0 1px;
+  transform: rotate(45deg);
+  border: 1px solid var(--chx-off);
+}
+.sta2e-chx .chx-brs i.hit { background: var(--tbc-fail); border-color: var(--tbc-fail); }
+.sta2e-chx .chx-brs i.fix { background: var(--tbc-pass); border-color: var(--tbc-pass); }
+.sta2e-chx .chx-sysc-b em {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-style: normal;
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--k);
+}
+.sta2e-chx .chx-pm { display: inline-flex; gap: 2px; flex: none; }
+.sta2e-chx .chx-pm button {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: var(--chx-rule);
+  color: var(--tbc-c2);
+  font-size: 12px;
+  line-height: 16px;
+  cursor: pointer;
+}
+.sta2e-chx .chx-pm button:hover:not(:disabled) { background: var(--tbc-c2); color: #000; }
+.sta2e-chx .chx-pm button:disabled { opacity: 0.35; cursor: default; }
+.sta2e-chx .chx-tag {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--k);
+}
+.sta2e-chx .chx-tag button {
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: var(--chx-dim);
+  font-size: 11px;
+  cursor: pointer;
+}
+.sta2e-chx .chx-tag button:hover { color: var(--tbc-fail); }
+.sta2e-chx .chx-grid5 { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 3px; }
+.sta2e-chx .chx-grid5 .chx-chip { padding: 0 2px; font-size: 10px; letter-spacing: 0; }
+.sta2e-chx .chx-gap { margin-top: 4px; }
+.sta2e-chx .chx-sysc.dead .chx-sysc-b em { letter-spacing: 0; font-size: 10px; }
+.sta2e-chx .chx-sysc .chx-brs { gap: 2px; }
+/* Foundry gives every button a minimum size, which stretched the bubbles into ovals. */
+.sta2e-chx .chx-bub { flex: none; min-width: 0; min-height: 0; box-sizing: border-box; }
+.sta2e-chx .chx-pm button { min-width: 0; min-height: 0; flex: none; }

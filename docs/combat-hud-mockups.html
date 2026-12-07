@@ -1,0 +1,926 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Combat HUD Redesign — TNG Concepts</title>
+<style>
+@font-face { font-family: "STA2e Antonio"; src: url("../fonts/tng/Antonio-Variable.woff2") format("woff2"); font-weight: 100 700; }
+
+/* ── Page chrome (not part of any design) ─────────────────────────────── */
+:root {
+  --page-bg: #121418; --page-ink: #d8dbe0; --page-dim: #858a94; --page-rule: #2a2e36;
+  /* lcars-tng tokens (scripts/lcars-theme.js) + the TNG pastels (task-card-tng.js) */
+  --or: #f6a726; --gold: #ffcc66; --tan: #ffcc99; --peach: #ff9966; --lilac: #cc99cc;
+  --blue: #9999ff; --sky: #99ccff; --rose: #cc6666; --red: #d92222; --green: #48c76b;
+  --yellow: #ffef3a; --txt: #f6c36d; --dim: #b78a20; --off: #5a5650;
+  --lc: "STA2e Antonio", "Arial Narrow", sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page-bg); color: var(--page-ink); font: 14px/1.45 "Segoe UI", system-ui, sans-serif; }
+.page { max-width: 1180px; margin: 0 auto; padding: 28px 16px 60px; }
+h1 { font-size: 22px; margin: 0 0 4px; }
+.lede { color: var(--page-dim); margin: 0 0 26px; max-width: 860px; }
+code { color: #f6c36d; }
+section.concept { margin-bottom: 56px; }
+.concept-head { border-bottom: 1px solid var(--page-rule); padding-bottom: 10px; margin-bottom: 16px; max-width: 900px; }
+.concept-head .tag { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--page-dim); }
+.concept-head h2 { font-size: 18px; margin: 2px 0 4px; }
+.concept-head p { margin: 0; color: var(--page-dim); font-size: 13px; }
+.row { display: flex; gap: 28px; flex-wrap: wrap; align-items: flex-start; }
+.stage { background: #0b0c0f; border: 1px solid var(--page-rule); border-radius: 6px; padding: 14px; }
+.stage-cap { font-size: 11px; color: #777; margin: 0 0 8px; }
+.presets { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+.presets button { background: #1c1f25; color: var(--page-ink); border: 1px solid #333842; border-radius: 4px; padding: 3px 8px; font: 12px system-ui; cursor: pointer; }
+.presets button:hover { border-color: #f6a726; }
+.notes { flex: 1 1 300px; color: var(--page-dim); font-size: 13px; max-width: 520px; }
+.notes h3 { color: var(--page-ink); font-size: 15px; margin: 0 0 6px; }
+.notes li { margin-bottom: 5px; }
+.notes b { color: var(--page-ink); font-weight: 600; }
+button { font: inherit; }
+
+/* ── Icon sprite plumbing ─────────────────────────────────────────────── */
+svg.i { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+/* Station glyphs are the module's own assets, worn as a mask so they take any colour. */
+.st { width: 20px; height: 20px; flex: none; background: currentColor;
+  -webkit-mask: var(--g) center / contain no-repeat; mask: var(--g) center / contain no-repeat; }
+
+/* Shared bits every concept uses */
+.hud { width: 290px; font-family: var(--lc); color: var(--txt); user-select: none; }
+.hud * { font-family: inherit; }
+.seg { display: inline-flex; gap: 2px; }
+.seg i { width: 7px; height: 9px; background: var(--g, var(--or)); border-radius: 1px; }
+.seg i.off { background: #2a2620; }
+
+/* ══════════════════════════════════════════════════════════════════════
+   CONCEPT A — BRACKET CONSOLE
+   The TNG task card's bracket frame. Four mode tabs across the top; a
+   breadcrumb bar under them whenever you are deeper than the top level;
+   one fixed-height screen; a readout line naming whatever is hovered.
+   ══════════════════════════════════════════════════════════════════════ */
+.A { --c: var(--or); position: relative; background: #000; padding: 6px 12px 8px; }
+.A::before, .A::after { content: ""; position: absolute; left: 0; width: 5px; background: var(--tan); }
+.A::before { top: 34px; bottom: 34px; }
+.A::after { display: none; }
+.A .side-r { position: absolute; right: 0; top: 34px; bottom: 34px; width: 5px; background: var(--tan); }
+.A .brk { position: absolute; width: 22px; height: 22px; border: solid var(--c); box-sizing: border-box; }
+.A .brk.tl { top: 0; left: 0; border-width: 7px 0 0 7px; border-top-left-radius: 14px; }
+.A .brk.tr { top: 0; right: 0; border-width: 7px 7px 0 0; border-top-right-radius: 14px; }
+.A .brk.bl { bottom: 0; left: 0; border-width: 0 0 7px 7px; border-bottom-left-radius: 14px; }
+.A .brk.br { bottom: 0; right: 0; border-width: 0 7px 7px 0; border-bottom-right-radius: 14px; }
+.A .top { display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 16px; margin: -6px 0 4px; cursor: grab; }
+.A .top .bar { flex: 1; height: 7px; background: var(--c); align-self: flex-start; }
+.A .top .ttl { font-size: 16px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--c); line-height: 1; white-space: nowrap; }
+.A .top .cls { font-size: 10px; color: var(--dim); letter-spacing: .1em; }
+.A .read { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 10px; padding: 0 4px 6px; font-size: 12px; }
+.A .read div { display: flex; align-items: center; gap: 5px; }
+.A .read span { width: 42px; color: var(--dim); letter-spacing: .08em; font-size: 11px; }
+.A .read b { color: #fff; font-weight: 600; margin-left: auto; }
+.A .read .turn { grid-column: 1 / -1; justify-content: space-between; color: var(--dim); }
+.A .read .turn span { width: auto; }
+.A .pip { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; letter-spacing: .08em; }
+.A .pip i { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--g); }
+.A .pip.on i { background: var(--g); }
+.A .tabs { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 3px; margin-bottom: 4px; }
+.A .tab { height: 30px; border: 2px solid var(--tc); color: var(--tc); background: #000; border-radius: 15px;
+  display: flex; align-items: center; justify-content: center; gap: 3px; font-size: 12px; letter-spacing: .02em; text-transform: uppercase; cursor: pointer; padding: 0 2px; min-width: 0; overflow: hidden; }
+.A .tab svg.i { width: 14px; height: 14px; }
+.A .tab:first-child { border-radius: 15px 4px 4px 15px; } .A .tab:last-child { border-radius: 4px 15px 15px 4px; }
+.A .tab:not(:first-child):not(:last-child) { border-radius: 4px; }
+.A .tab.on { background: var(--tc); color: #000; }
+.A .crumb { display: flex; align-items: stretch; height: 24px; margin-bottom: 4px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; }
+.A .crumb .back { background: var(--c); color: #000; border-radius: 12px 0 0 12px; padding: 0 8px 0 10px; display: flex; align-items: center; cursor: pointer; border: 0; font-weight: 600; }
+.A .crumb .path { flex: 1; border: 2px solid var(--c); border-left: 0; border-radius: 0 12px 12px 0; display: flex; align-items: center; gap: 6px; padding: 0 10px; color: var(--c); min-width: 0; white-space: nowrap; overflow: hidden; }
+.A .crumb .path em { font-style: normal; color: var(--dim); }
+.A .crumb .who { margin-left: auto; color: #fff; font-size: 12px; text-transform: none; letter-spacing: .02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.A .scr { height: 292px; overflow-y: auto; padding: 2px 2px 4px; scrollbar-width: thin; scrollbar-color: var(--dim) #000; }
+.A .lbl { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); margin: 4px 0 3px; display: flex; gap: 6px; align-items: center; }
+.A .lbl::after { content: ""; flex: 1; height: 2px; background: #2a2416; }
+.A .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.A .grid4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.A .key { background: var(--k); color: #000; border: 0; border-radius: 10px; min-height: 52px; padding: 5px 3px 4px; cursor: pointer;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font-size: 12px; line-height: 1.05; text-align: center; position: relative; }
+.A .key svg.i { width: 22px; height: 22px; stroke-width: 2; }
+.A .key:hover { filter: brightness(1.15); }
+.A .key.minor { border-radius: 4px 14px 4px 14px; }
+.A .key.lit { background: var(--yellow); box-shadow: 0 0 8px #ffef3a99; }
+.A .key.off { background: var(--off); color: #1d1b18; cursor: not-allowed; }
+.A .key .more { position: absolute; right: 4px; top: 3px; font-size: 9px; }
+.A .key .badge { position: absolute; left: 4px; top: 3px; font-size: 9px; font-weight: 700; }
+.A .sta { min-height: 60px; }
+.A .sta.fo { background: repeating-linear-gradient(135deg, var(--k) 0 10px, #e08a8a 10px 12px); }
+.A .sta.fo::after { content: "2"; position: absolute; right: 5px; top: 3px; font-size: 9px; font-weight: 700; }
+.A .sta .st { width: 24px; height: 24px; }
+.A .sta small { font-size: 10px; opacity: .75; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.A .list { display: flex; flex-direction: column; gap: 3px; }
+.A .rowk { display: flex; align-items: center; gap: 7px; background: #000; border: 2px solid var(--k); color: var(--k); border-radius: 14px; min-height: 30px; padding: 2px 10px; cursor: pointer; font-size: 13px; text-align: left; }
+.wimg { flex: none; width: 22px; height: 22px; border-radius: 4px; background: #000 center/contain no-repeat; box-shadow: 0 0 0 1px rgba(255,255,255,.18); }
+.A .rowk.lit { background: var(--yellow); border-color: var(--yellow); color: #000; }
+.A .rowk.fill { background: var(--k); color: #000; }
+.A .rowk b { margin-left: auto; font-weight: 600; font-size: 12px; }
+.A .wpn { display: grid; grid-template-columns: 22px 1fr auto; gap: 2px 7px; align-items: center; border-left: 6px solid var(--k); background: #0b0906; padding: 4px 6px; border-radius: 0 12px 12px 0; margin-bottom: 4px; }
+.A .wpn .nm { color: #fff; font-size: 13px; }
+.A .wpn .q { grid-column: 2; font-size: 11px; color: var(--dim); }
+.A .wpn .btns { grid-row: 1 / span 2; grid-column: 3; display: flex; gap: 3px; }
+.A .fire { background: var(--k); color: #000; border: 0; border-radius: 12px; padding: 4px 10px; font-size: 12px; letter-spacing: .06em; cursor: pointer; font-weight: 600; }
+.A .hm { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-top: 6px; }
+.A .hm button { border: 0; border-radius: 12px; height: 26px; font-size: 13px; letter-spacing: .08em; cursor: pointer; }
+.A .target { font-size: 12px; color: var(--dim); margin: 0 0 5px; display: flex; gap: 5px; align-items: center; }
+.A .target b { color: #fff; font-weight: 500; }
+.A .sys { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.A .sysc { border: 2px solid var(--k); border-radius: 4px 12px 4px 12px; padding: 3px 7px; color: var(--k); display: flex; flex-direction: column; cursor: pointer; }
+.A .sysc .h { display: flex; justify-content: space-between; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; }
+.A .sysc .h b { color: #fff; font-weight: 600; }
+.A .sysc .br { font-size: 11px; color: var(--dim); display: flex; gap: 3px; align-items: center; min-height: 14px; }
+.A .sysc .br i { width: 9px; height: 9px; transform: rotate(45deg); background: var(--red); }
+.A .sysc.hurt { border-color: var(--red); }
+.A .foot { display: flex; align-items: center; gap: 6px; padding: 6px 16px 0; min-height: 34px; }
+.A .foot .rd { flex: 1; font-size: 11.5px; line-height: 1.25; color: var(--tan); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.A .foot .rd b { color: var(--c); font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }
+
+/* ══════════════════════════════════════════════════════════════════════
+   CONCEPT B — ELBOW SIDEBAR
+   Classic LCARS: a sidebar of coloured blocks down the left joined to the
+   title bar by an elbow. The sidebar IS level one (stations + the three
+   ship panels), so the right-hand panel always has the full height.
+   ══════════════════════════════════════════════════════════════════════ */
+.B { --c: var(--or); --sw: 50px; display: grid; grid-template-columns: var(--sw) 1fr; grid-template-rows: auto 1fr auto; background: #000; }
+.B .elbow-t { grid-column: 1; grid-row: 1; background: var(--c); border-top-left-radius: 26px; height: 40px; position: relative; }
+.B .elbow-t::after { content: ""; position: absolute; right: -14px; bottom: -14px; width: 14px; height: 14px; background: radial-gradient(circle at 100% 100%, transparent 13.5px, var(--c) 14px); }
+.B .head { grid-column: 2; grid-row: 1; display: flex; flex-direction: column; justify-content: flex-start; }
+.B .head .bar { height: 18px; background: var(--c); display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding: 0 8px; cursor: grab; }
+.B .head .bar span { color: #000; font-size: 15px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; background: #000; color: var(--c); padding: 0 6px; line-height: 18px; }
+.B .head .rd { display: flex; gap: 10px; font-size: 12px; padding: 3px 4px 0 18px; color: var(--dim); }
+.B .head .rd b { color: #fff; font-weight: 600; }
+.B .side { grid-column: 1; grid-row: 2; display: flex; flex-direction: column; gap: 3px; padding-top: 3px; }
+.B .blk.fo { background: repeating-linear-gradient(135deg, var(--k) 0 8px, #e08a8a 8px 10px); }
+.B .blk.fo.on { background: #fff; }
+.B .blk { height: 27px; background: var(--k); color: #000; border: 0; display: flex; align-items: center; justify-content: space-between; padding: 0 5px 0 6px; cursor: pointer; position: relative; }
+.B .blk .st { width: 17px; height: 17px; }
+.B .blk svg.i { width: 17px; height: 17px; stroke-width: 2.1; }
+.B .blk small { font-size: 9px; font-weight: 700; letter-spacing: .02em; }
+.B .blk.on { background: #fff; }
+.B .blk.on::after { content: ""; position: absolute; right: -9px; top: 9px; border: 6px solid transparent; border-left-color: #fff; border-right: 0; }
+.B .blk.gap { margin-top: 6px; }
+.B .blk.fill { flex: 1; min-height: 8px; cursor: default; background: var(--dim); }
+.B .main { grid-column: 2; grid-row: 2; padding: 8px 4px 4px 14px; height: 340px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--dim) #000; }
+.B .ph { display: flex; align-items: baseline; gap: 6px; border-bottom: 2px solid var(--k); padding-bottom: 2px; margin-bottom: 5px; color: var(--k); }
+.B .ph h4 { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+.B .ph small { margin-left: auto; color: #fff; font-size: 12px; }
+.B .ph .bk { background: var(--k); color: #000; border: 0; border-radius: 9px 0 0 9px; height: 18px; padding: 0 6px 0 8px; font-size: 12px; cursor: pointer; align-self: center; }
+.B .econ { display: flex; gap: 10px; font-size: 11px; color: var(--dim); letter-spacing: .08em; margin-bottom: 5px; }
+.B .econ i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--g); margin-right: 3px; vertical-align: -1px; }
+.B .econ .on i { background: var(--g); }
+.B .grp { font-size: 10.5px; color: var(--dim); letter-spacing: .14em; text-transform: uppercase; margin: 6px 0 3px; }
+.B .tr { display: grid; grid-template-columns: 26px 1fr auto; align-items: center; gap: 6px; width: 100%; border: 0; background: transparent; color: var(--tan); text-align: left; padding: 2px 0; cursor: pointer; font-size: 14px; }
+.B .tr .ic { width: 26px; height: 24px; border-radius: 12px 3px 3px 12px; background: var(--k); color: #000; display: grid; place-items: center; }
+.B .tr .ic svg.i { width: 17px; height: 17px; stroke-width: 2.1; }
+.B .tr .nm { border-bottom: 1px solid #221d12; line-height: 22px; }
+.B .tr .chev { color: var(--k); font-size: 11px; padding-right: 2px; }
+.B .tr:hover .nm { color: #fff; }
+.B .tr.lit .ic { background: var(--yellow); box-shadow: 0 0 7px #ffef3a99; } .B .tr.lit .nm { color: var(--yellow); }
+.B .tr.off { cursor: not-allowed; } .B .tr.off .ic { background: var(--off); } .B .tr.off .nm { color: #6a6458; }
+.B .tr .state { font-size: 10px; letter-spacing: .1em; color: var(--yellow); }
+.B .wr { display: grid; grid-template-columns: 1fr auto; gap: 0 6px; padding: 3px 0 4px; border-bottom: 1px solid #221d12; }
+.B .wr .nm { color: #fff; font-size: 14px; display: flex; align-items: center; gap: 5px; }
+.B .wr .q { font-size: 11px; color: var(--dim); }
+.B .wr .bs { grid-row: 1 / span 2; grid-column: 2; display: flex; gap: 3px; align-items: center; }
+.B .wr button { border: 0; background: var(--k); color: #000; border-radius: 0 10px 10px 0; height: 22px; padding: 0 9px; font-size: 12px; cursor: pointer; }
+.B .wr button + button { border-radius: 10px 0 0 10px; }
+.B .shblk { margin: 2px 0 8px; }
+.B .sysr { display: grid; grid-template-columns: 1fr auto auto; gap: 6px; align-items: center; padding: 3px 0; border-bottom: 1px solid #221d12; font-size: 14px; color: var(--tan); }
+.B .sysr b { color: #fff; font-weight: 600; }
+.B .sysr .br { display: flex; gap: 3px; } .B .sysr .br i { width: 8px; height: 8px; transform: rotate(45deg); background: var(--red); }
+.B .elbow-b { grid-column: 1; grid-row: 3; background: var(--c); border-bottom-left-radius: 22px; height: 30px; position: relative; }
+.B .elbow-b::after { content: ""; position: absolute; right: -14px; top: -14px; width: 14px; height: 14px; background: radial-gradient(circle at 100% 0, transparent 13.5px, var(--c) 14px); }
+.B .foot { grid-column: 2; grid-row: 3; display: flex; flex-direction: column; justify-content: flex-end; }
+.B .foot .rd { font-size: 11.5px; line-height: 1.2; color: var(--tan); padding: 0 4px 3px 18px; height: 28px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.B .foot .bar { height: 12px; background: var(--c); }
+
+/* ══════════════════════════════════════════════════════════════════════
+   CONCEPT C — STATUS RAIL + ICON TRAY
+   Everything a player glances at stays on screen (shields, systems,
+   shields); only the task tray changes. Stations are one row of round
+   icon keys; tasks are icon tiles; a third level pops over the tray.
+   ══════════════════════════════════════════════════════════════════════ */
+.C { --c: var(--or); background: #000; border-radius: 18px 4px 4px 18px; overflow: hidden; border-left: 10px solid var(--c); position: relative; }
+.C .hd { display: flex; align-items: center; height: 26px; background: var(--c); color: #000; padding: 0 8px 0 4px; gap: 8px; cursor: grab; }
+.C .hd .nm { font-size: 16px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; flex: 1; white-space: nowrap; overflow: hidden; }
+.C .hd .v { font-size: 12px; display: flex; align-items: center; gap: 3px; } .C .hd .v svg.i { width: 14px; height: 14px; stroke-width: 2.2; }
+.C .rail { padding: 6px 8px 4px; display: flex; flex-direction: column; gap: 5px; }
+.C .shd { display: grid; grid-template-columns: 50px 1fr 36px; align-items: center; gap: 6px; font-size: 11px; color: var(--dim); letter-spacing: .08em; }
+.C .shd .bar { height: 10px; border-radius: 5px; background: #1c1810; overflow: hidden; } .C .shd .bar i { display: block; height: 100%; background: var(--sky); border-radius: 5px; }
+.C .shd b { color: #fff; font-weight: 600; font-size: 12px; text-align: right; }
+.C .syss { display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; }
+.C .sy { border-radius: 3px; padding: 1px 0 2px; text-align: center; background: #151209; color: var(--tan); font-size: 10px; letter-spacing: .04em; line-height: 1.1; cursor: pointer; border-bottom: 3px solid var(--gold); }
+.C .sy b { display: block; color: #fff; font-size: 13px; font-weight: 600; }
+.C .sy.b1 { border-color: var(--peach); } .C .sy.b2 { border-color: var(--red); background: #2a0808; }
+.C .wps { display: flex; gap: 3px; }
+.C .wk { flex: 1; display: flex; align-items: center; gap: 4px; background: var(--k); color: #000; border: 0; border-radius: 11px; height: 26px; padding: 0 7px; font-size: 12px; cursor: pointer; min-width: 0; }
+.C .wk span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.C .wk b { margin-left: auto; font-weight: 700; }
+.C .wk svg.i { width: 15px; height: 15px; stroke-width: 2.2; }
+.C .stas { display: flex; justify-content: space-between; padding: 4px 8px 0; border-top: 2px solid #1c1810; }
+.C .sk .seat { position: absolute; bottom: -4px; right: -5px; font-size: 8px; line-height: 1; background: #000; color: var(--k); border: 1px solid var(--k); border-radius: 5px; padding: 1px 2px; }
+.C .sk.on .seat { background: var(--k); color: #000; border-color: #000; }
+.C .sk { width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--k); background: #000; color: var(--k); display: grid; place-items: center; cursor: pointer; position: relative; padding: 0; }
+.C .sk .st { width: 17px; height: 17px; }
+.C .sk.on { background: var(--k); color: #000; }
+.C .sk.on::after { content: ""; position: absolute; bottom: -8px; left: 50%; margin-left: -5px; border: 5px solid transparent; border-bottom-color: var(--k); border-top: 0; }
+.C .sk .dot { position: absolute; top: -2px; right: -2px; width: 8px; height: 8px; border-radius: 50%; background: var(--yellow); border: 1px solid #000; }
+.C .tray { margin: 6px 8px 0; border: 2px solid var(--k); border-radius: 4px 14px 14px 14px; padding: 5px; height: 246px; position: relative; display: flex; flex-direction: column; }
+.C .tray .th { display: flex; justify-content: space-between; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--k); margin: -2px 1px 4px; }
+.C .tray .th span:last-child { color: #fff; text-transform: none; letter-spacing: .02em; }
+.C .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--dim) #000; }
+.C .tl { background: #0f0d08; border: 0; border-top: 3px solid var(--k); border-radius: 3px; color: var(--tan); height: 50px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 10.5px; line-height: 1; cursor: pointer; position: relative; padding: 0 1px; text-align: center; }
+.C .tl svg.i { width: 21px; height: 21px; color: var(--k); }
+.C .tl.mi { border-top-style: dashed; }
+.C .tl:hover { background: #1f1a0e; color: #fff; }
+.C .tl.lit { background: #2b2700; color: var(--yellow); border-top-color: var(--yellow); } .C .tl.lit svg.i { color: var(--yellow); }
+.C .tl.off { opacity: .35; cursor: not-allowed; }
+.C .tl .more { position: absolute; top: 2px; right: 3px; font-size: 8px; color: var(--k); }
+.C .pop { position: absolute; inset: 22px 4px 4px 4px; background: #000; border: 2px solid var(--yellow); border-radius: 4px 12px 12px 12px; padding: 5px; box-shadow: 0 0 0 4px #000; }
+.C .pop .ph { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--yellow); text-transform: uppercase; letter-spacing: .06em; margin-bottom: 5px; }
+.C .pop .ph button { margin-left: auto; background: var(--yellow); border: 0; border-radius: 9px; height: 18px; font-size: 11px; padding: 0 8px; cursor: pointer; }
+.C .opts { display: grid; grid-template-columns: 1fr; gap: 4px; }
+.C .op { background: var(--k); border: 0; color: #000; border-radius: 10px; height: 28px; font-size: 12.5px; cursor: pointer; display: flex; align-items: center; gap: 5px; padding: 0 8px; text-align: left; }
+.C .op svg.i { width: 15px; height: 15px; stroke-width: 2.2; }
+.C .op.lit { background: var(--yellow); }
+.C .op b { margin-left: auto; }
+.C .rdout { margin: 5px 8px 0; min-height: 30px; font-size: 11.5px; line-height: 1.25; color: var(--tan); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.C .rdout b { color: var(--c); text-transform: uppercase; letter-spacing: .06em; font-weight: 600; }
+.C .ft { height: 10px; background: var(--c); margin-top: 6px; border-radius: 0 0 4px 0; }
+
+/* Shield bubbles: one per point of maximum shields, click to set — as the live HUD does.
+   Reserve Power is a single lamp: in 2e the ship either has it or it does not. */
+.shblk { margin-bottom: 6px; }
+.shblk .sh-h { display: flex; align-items: baseline; gap: 6px; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--dim); margin-bottom: 4px; }
+.shblk .sh-h b { color: #fff; font-size: 14px; letter-spacing: .02em; font-weight: 600; }
+.shblk .sh-h .pct { margin-left: auto; color: var(--bc); }
+.bubs { display: flex; flex-wrap: wrap; gap: 4px; }
+.bub { width: 17px; height: 17px; border-radius: 50%; border: 2px solid var(--bc); background: transparent; padding: 0; cursor: pointer; opacity: .45; }
+.bub.on { background: var(--bc); opacity: 1; box-shadow: 0 0 5px var(--bc); }
+.bub:hover { opacity: .8; }
+.lamps { display: flex; gap: 4px; margin-top: 6px; }
+.rsv { flex: 1; display: flex; align-items: center; gap: 6px; height: 24px; border-radius: 12px; border: 2px solid var(--gold); background: #000; color: var(--gold); padding: 0 9px; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; cursor: pointer; }
+.rsv i { width: 11px; height: 11px; border-radius: 50%; border: 2px solid currentColor; flex: none; }
+.rsv.on { background: var(--gold); color: #000; } .rsv.on i { background: #000; border-color: #000; }
+.rsv b { margin-left: auto; font-weight: 600; letter-spacing: .04em; }
+.shk { height: 24px; border-radius: 12px; border: 2px solid var(--off); background: #000; color: #8a8478; padding: 0 10px; font-size: 12px; letter-spacing: .08em; cursor: pointer; }
+.shk.on { background: var(--red); border-color: var(--red); color: #fff; }
+.rsvdot { display: inline-flex; align-items: center; gap: 4px; }
+.rsvdot i { width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--gold); }
+.rsvdot.on i { background: var(--gold); }
+.C .shblk { margin-bottom: 0; } .C .bub { width: 15px; height: 15px; } .C .lamps { margin-top: 4px; } .C .rsv, .C .shk { height: 22px; font-size: 11px; }
+
+/* ── Ground character status (shared by all three concepts) ─────────── */
+.gs { font-size: 13px; }
+.gs-lbl { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); margin: 8px 0 4px; display: flex; gap: 6px; align-items: center; }
+.gs-lbl::after { content: ""; flex: 1; height: 2px; background: #2a2416; }
+.gs-lbl:first-child { margin-top: 2px; }
+.ladder { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; }
+.ladder button { height: 24px; border: 2px solid var(--lc); background: #000; color: var(--lc); font-size: 12px; letter-spacing: .05em; text-transform: uppercase; cursor: pointer; padding: 0; border-radius: 3px; }
+.ladder button:first-child { border-radius: 12px 3px 3px 12px; } .ladder button:last-child { border-radius: 3px 12px 12px 3px; }
+.ladder button.on { background: var(--lc); color: #000; font-weight: 600; }
+.gmrow { display: flex; gap: 4px; margin-top: 4px; }
+.gmk { flex: 1; height: 24px; border: 0; border-radius: 12px; background: var(--k); color: #000; font-size: 12px; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 4px; padding: 0 6px; }
+.gmk svg.i { width: 14px; height: 14px; stroke-width: 2.2; }
+.gs-hint { font-size: 11px; color: #7a7262; margin-top: 3px; }
+.vrow { display: flex; gap: 4px; margin-top: 6px; align-items: stretch; }
+.vt { display: flex; align-items: center; gap: 5px; height: 24px; border-radius: 12px; background: #120f08; color: var(--tan); padding: 0 9px; font-size: 12px; letter-spacing: .06em; }
+.vt b { color: #fff; font-weight: 600; }
+.vt svg.i { width: 14px; height: 14px; color: var(--sky); }
+.ffl { flex: 1; display: flex; align-items: center; gap: 6px; height: 24px; border-radius: 12px; border: 2px solid var(--sky); background: #000; color: var(--sky); padding: 0 9px; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; cursor: pointer; }
+.ffl i { width: 10px; height: 10px; border-radius: 50%; border: 2px solid currentColor; flex: none; }
+.ffl.on { background: var(--sky); color: #000; } .ffl.on i { background: #000; border-color: #000; }
+.ffl.burnt { border-color: var(--off); color: #8a8478; }
+.ffl { min-width: 0; white-space: nowrap; }
+.ffl b { margin-left: auto; font-weight: 600; letter-spacing: .03em; }
+.thr { display: flex; align-items: center; gap: 4px; height: 24px; margin-top: 6px; color: var(--rose); font-size: 12px; letter-spacing: .08em; text-transform: uppercase; }
+.thr b { color: #fff; font-size: 15px; min-width: 18px; text-align: center; }
+.thr button { width: 26px; height: 22px; border: 0; background: var(--rose); color: #000; font-size: 14px; cursor: pointer; padding: 0; }
+.thr button:first-of-type { border-radius: 11px 3px 3px 11px; } .thr button:last-of-type { border-radius: 3px 11px 11px 3px; }
+.thr small { margin-left: auto; color: #7a7262; letter-spacing: .04em; text-transform: none; }
+.chips { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px; }
+.chip { height: 28px; border: 2px solid var(--k); border-radius: 14px; background: #000; color: var(--k); display: flex; align-items: center; gap: 4px; padding: 0 7px; font-size: 12px; cursor: pointer; position: relative; min-width: 0; white-space: nowrap; }
+.chip svg.i { width: 15px; height: 15px; flex: none; }
+.chip.on { background: var(--yellow); border-color: var(--yellow); color: #000; box-shadow: 0 0 6px #ffef3a88; }
+.chip span { overflow: hidden; text-overflow: ellipsis; }
+.chip sup { margin-left: auto; font-size: 8px; opacity: .8; top: 0; }
+.inj, .gr { display: grid; grid-template-columns: 1fr auto auto; gap: 6px; align-items: center; border-left: 6px solid var(--red); background: #140606; border-radius: 0 12px 12px 0; padding: 3px 4px 3px 8px; margin-bottom: 3px; color: #fff; font-size: 13px; }
+.inj small, .gr small { font-size: 11px; color: var(--rose); letter-spacing: .04em; }
+.inj.tr { border-color: var(--green); background: #06140a; } .inj.tr small { color: var(--green); }
+.gr { border-color: var(--tan); background: #120f08; } .gr small { color: var(--tan); }
+.gr.bad { border-color: var(--peach); } .gr.bad small { color: var(--peach); }
+.inj button, .gr button { border: 0; border-radius: 10px; height: 20px; padding: 0 8px; font-size: 11px; cursor: pointer; background: var(--k, var(--tan)); color: #000; }
+.gs-none { color: #7a7262; font-size: 12px; padding: 2px 0 4px; }
+.cmode { display: flex; gap: 4px; padding: 4px 8px 0; border-top: 2px solid #1c1810; }
+.cmode button { flex: 1; height: 26px; border: 2px solid var(--k); background: #000; color: var(--k); border-radius: 13px; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; display: flex; align-items: center; justify-content: center; gap: 5px; cursor: pointer; }
+.cmode button.on { background: var(--k); color: #000; }
+.cmode svg.i { width: 15px; height: 15px; }
+.C .tray .gsw { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--dim) #000; padding-right: 2px; }
+.gstate { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 14px; }
+.gstate button { background: #1c1f25; color: var(--page-ink); border: 1px solid #333842; border-radius: 4px; padding: 4px 10px; font: 12px system-ui; cursor: pointer; }
+.gstate button:hover { border-color: #f6a726; }
+
+/* Icon gallery */
+.gal { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; max-width: 1000px; }
+.gal div { background: #000; border-radius: 6px; padding: 10px 4px 6px; text-align: center; font: 12px var(--lc); color: var(--tan); }
+.gal svg.i { width: 34px; height: 34px; color: var(--or); display: block; margin: 0 auto 6px; stroke-width: 1.7; }
+.gal .k { display: block; color: #777; font: 10px ui-monospace, monospace; margin-top: 2px; }
+.gal.dark svg.i { color: #000; } .gal.dark div { background: var(--or); color: #000; } .gal.dark .k { color: #533; }
+</style>
+</head>
+<body>
+
+<!-- ── Task icon sprite: 24×24, stroked in currentColor ─────────────────── -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <!-- command -->
+  <symbol id="i-assist" viewBox="0 0 24 24"><circle cx="9" cy="12" r="5.5"/><circle cx="15" cy="12" r="5.5"/><path d="M12 9.5v5M9.5 12h5"/></symbol>
+  <symbol id="i-direct" viewBox="0 0 24 24"><path d="M3 9l4-3v12l-4-3z"/><path d="M7 7.5l5-2v13l-5-2"/><path d="M15.5 9.5l5-2.5M15.5 12h6M15.5 14.5l5 2.5"/></symbol>
+  <symbol id="i-rally" viewBox="0 0 24 24"><path d="M6 21V3"/><path d="M6 4h12l-3 4 3 4H6"/><path d="M3 21h6"/></symbol>
+  <symbol id="i-trait" viewBox="0 0 24 24"><path d="M3 12.5L11.5 4H20v8.5L11.5 21z"/><circle cx="15.5" cy="8.5" r="1.6"/><path d="M8 13.5l2.5 2.5"/></symbol>
+  <symbol id="i-roll" viewBox="0 0 24 24"><path d="M12 2.5l8.5 4.8v9.4L12 21.5l-8.5-4.8V7.3z"/><path d="M12 6.5l5 8.5H7z"/><path d="M12 2.5v4M20.5 7.3L17 15M3.5 7.3L7 15M7 15l-3.5 1.7M17 15l3.5 1.7M7 15l5 6.5 5-6.5"/></symbol>
+  <!-- helm / nav -->
+  <symbol id="i-impulse" viewBox="0 0 24 24"><path d="M5 6l6 6-6 6M12 6l6 6-6 6"/><path d="M2 12h1.5"/></symbol>
+  <symbol id="i-thrusters" viewBox="0 0 24 24"><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M12 6V2.5M10.3 4.2L12 2.5l1.7 1.7M12 18v3.5M10.3 19.8L12 21.5l1.7-1.7M6 12H2.5M4.2 10.3L2.5 12l1.7 1.7M18 12h3.5M19.8 10.3l1.7 1.7-1.7 1.7"/></symbol>
+  <symbol id="i-prepwarp" viewBox="0 0 24 24"><rect x="3" y="8" width="15" height="8" rx="4"/><path d="M18 11h3v2h-3"/><path d="M11.5 9.5l-2 3h3l-2 3"/></symbol>
+  <symbol id="i-warp" viewBox="0 0 24 24"><path d="M2 7h9M2 12h15M2 17h9"/><path d="M13 7.5l8 4.5-8 4.5"/></symbol>
+  <symbol id="i-pattern" viewBox="0 0 24 24"><path d="M3 19l4-6 4 3 4-7"/><path d="M12.5 8.5L15 9l.5-2.5"/><circle cx="19" cy="6" r="3"/><path d="M19 1.5v2M19 8.5v2M14.5 6h2M21.5 6h2"/></symbol>
+  <symbol id="i-evasive" viewBox="0 0 24 24"><path d="M4 20c0-6 8-4 8-9s-6-4-6-7"/><path d="M12 11c0 5 8 3 8 9"/><path d="M3.5 5.5L6 3.5l2.5 2"/></symbol>
+  <symbol id="i-maneuver" viewBox="0 0 24 24"><path d="M6 20V10a6 6 0 0 1 12 0v4"/><path d="M14.5 11.5L18 15l3.5-3.5"/></symbol>
+  <symbol id="i-ram" viewBox="0 0 24 24"><path d="M2 12h11"/><path d="M9 7.5l4.5 4.5L9 16.5"/><path d="M17 3v18"/><path d="M20 6l2-2M20.5 12h2.5M20 18l2 2"/></symbol>
+  <!-- comms / ops -->
+  <symbol id="i-damage" viewBox="0 0 24 24"><path d="M14.5 3.5a4.5 4.5 0 0 0-4.2 6.1L3.5 16.4a2 2 0 0 0 2.8 2.8l6.8-6.8a4.5 4.5 0 0 0 6.1-4.2l-2.7 2.7-2.6-.5-.5-2.6z"/></symbol>
+  <symbol id="i-transport" viewBox="0 0 24 24"><ellipse cx="12" cy="20" rx="7" ry="1.8"/><path d="M7 17V5M12 17V3M17 17V5" stroke-dasharray="1.5 2.5"/><path d="M12 7.5l.8 1.7 1.7.8-1.7.8-.8 1.7-.8-1.7-1.7-.8 1.7-.8z"/></symbol>
+  <symbol id="i-regain" viewBox="0 0 24 24"><rect x="3" y="7" width="15" height="10" rx="1.5"/><path d="M18 10.5h2.5v3H18"/><path d="M10.5 9.5v5M8 12h5"/></symbol>
+  <symbol id="i-regen" viewBox="0 0 24 24"><path d="M12 2.5l8 3v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10v-6z"/><path d="M15.5 10.5a3.5 3.5 0 1 1-1-2.5"/><path d="M15 5.8v2.6h-2.6"/></symbol>
+  <symbol id="i-reroute" viewBox="0 0 24 24"><path d="M10 2.5L5 12h5l-2 9.5"/><path d="M14 7h7M18 4l3 3-3 3"/><path d="M14 16h5M17 13.5l2.5 2.5-2.5 2.5"/></symbol>
+  <!-- tactical -->
+  <symbol id="i-calweap" viewBox="0 0 24 24"><circle cx="10" cy="12" r="6.5"/><circle cx="10" cy="12" r="1.5"/><path d="M10 2.5v3M10 18.5v3M.5 12h3"/><path d="M20 4v16"/><path d="M18 9h4"/></symbol>
+  <symbol id="i-prepare" viewBox="0 0 24 24"><rect x="2.5" y="7" width="19" height="10" rx="5"/><circle cx="16.5" cy="12" r="3"/><path d="M6 12h4"/></symbol>
+  <symbol id="i-targeting" viewBox="0 0 24 24"><path d="M3 8V3h5M16 3h5v5M21 16v5h-5M8 21H3v-5"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r=".9" fill="currentColor"/></symbol>
+  <symbol id="i-deffire" viewBox="0 0 24 24"><path d="M12 5l6 2.3v4.5c0 3.8-2.6 6.4-6 7.6-3.4-1.2-6-3.8-6-7.6V7.3z"/><path d="M12 1v1.5M2.5 5l1.3.8M21.5 5l-1.3.8M1.5 13h1.8M20.7 13h1.8"/></symbol>
+  <symbol id="i-fire" viewBox="0 0 24 24"><path d="M12 2l2 6.5 6.5-2.5-4 5.5L22 15l-6.8.8L16 22l-4-5-4 5 .8-6.2L2 15l5.5-3.5-4-5.5L10 8.5z"/></symbol>
+  <symbol id="i-modulate" viewBox="0 0 24 24"><path d="M12 2.5l8 3v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10v-6z"/><path d="M6.5 12c1.4-2.5 2.6-2.5 3.8 0s2.4 2.5 3.4 0 2.4-2.5 3.8 0"/></symbol>
+  <symbol id="i-tractor" viewBox="0 0 24 24"><circle cx="4" cy="12" r="2"/><path d="M6 11l11-6M6 13l11 6"/><circle cx="19" cy="12" r="3.5"/><path d="M9 12h1.5M12.5 12h1.5" /></symbol>
+  <symbol id="i-phaser" viewBox="0 0 24 24"><path d="M2 18L20 5"/><path d="M2 18L20 5" stroke-width="4" opacity=".3"/><circle cx="20.5" cy="4.5" r="2"/><path d="M17 3.5l-1-1.5M22.5 7.5l1.5.5"/></symbol>
+  <symbol id="i-torpedo" viewBox="0 0 24 24"><circle cx="17" cy="7" r="3.5"/><path d="M14.5 9.5L3 21M12.3 8.3L4 16.5M15.7 11.7L7.5 20" opacity=".6"/><path d="M17 1.5v2M22.5 7h-2"/></symbol>
+  <symbol id="i-salvo" viewBox="0 0 24 24"><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="11" r="2.5"/><circle cx="18" cy="15" r="2.5"/><path d="M10 13l-7 7M16 8l-5 5M16 17l-4 4" opacity=".6"/></symbol>
+  <symbol id="i-cloak" viewBox="0 0 24 24"><path d="M3 12c2.5-4 5.5-6 9-6s6.5 2 9 6c-2.5 4-5.5 6-9 6s-6.5-2-9-6z" stroke-dasharray="2.5 2"/><path d="M4 20L20 4"/></symbol>
+  <!-- sensors -->
+  <symbol id="i-calsens" viewBox="0 0 24 24"><path d="M4 13a8 8 0 0 0 9 7.5"/><path d="M4.5 9.5l9 9"/><path d="M9 14l6-6"/><circle cx="16" cy="7" r="1.5"/><path d="M20 3v8M18 6h4"/></symbol>
+  <symbol id="i-probe" viewBox="0 0 24 24"><path d="M9 15l6-6c2-2 4.5-2.5 6-3-.5 1.5-1 4-3 6l-6 6z"/><circle cx="16.5" cy="7.5" r="1.2"/><path d="M9 15l-3.5-1L9 10.5M12 18l1 3.5 3.5-3.5"/><path d="M3 21l3-3M2.5 17.5L4.5 16M6.5 21.5L8 19.5"/></symbol>
+  <symbol id="i-reveal" viewBox="0 0 24 24"><path d="M2 12c2.5-4.5 6-7 10-7s7.5 2.5 10 7c-2.5 4.5-6 7-10 7s-7.5-2.5-10-7z"/><circle cx="12" cy="12" r="3.2"/></symbol>
+  <symbol id="i-weakness" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="M15 15l6 6"/><path d="M8 6.5l2 3-2 2 2.5 3"/></symbol>
+  <symbol id="i-sweep" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5" opacity=".5"/><path d="M12 12L18.4 5.6"/><path d="M12 3a9 9 0 0 1 6.4 2.6L12 12z" fill="currentColor" opacity=".25" stroke="none"/><circle cx="8" cy="15" r=".9" fill="currentColor"/></symbol>
+  <!-- turn -->
+  <symbol id="i-override" viewBox="0 0 24 24"><path d="M4 8h14M14 4l4 4-4 4"/><path d="M20 16H6M10 12l-4 4 4 4"/></symbol>
+  <symbol id="i-pass" viewBox="0 0 24 24"><path d="M5 5l9 7-9 7z"/><path d="M18 5v14"/></symbol>
+  <symbol id="i-ready" viewBox="0 0 24 24"><path d="M6 3h12M6 21h12"/><path d="M7 3c0 5 5 6 5 9s-5 4-5 9M17 3c0 5-5 6-5 9s5 4 5 9"/></symbol>
+  <!-- ground -->
+  <symbol id="i-aim" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5"/><path d="M12 1.5v6M12 16.5v6M1.5 12h6M16.5 12h6"/></symbol>
+  <symbol id="i-prone" viewBox="0 0 24 24"><circle cx="5" cy="14" r="2"/><path d="M7.5 15.5h8l4 2M10 15.5l2-3h4"/><path d="M2 20h20"/></symbol>
+  <symbol id="i-interact" viewBox="0 0 24 24"><path d="M9 11V4.5a1.5 1.5 0 0 1 3 0V10"/><path d="M12 9.5a1.5 1.5 0 0 1 3 0V11M15 10.5a1.5 1.5 0 0 1 3 0V15c0 4-2.5 6.5-6 6.5-2.5 0-4-1.5-5.5-3.5L4 14.5a1.5 1.5 0 0 1 2.5-1.7L9 15"/></symbol>
+  <symbol id="i-attack" viewBox="0 0 24 24"><path d="M3 21l7-7"/><path d="M8.5 15.5l-2-2 9-9 4-1-1 4z"/><path d="M5 12l7 7"/></symbol>
+  <symbol id="i-firstaid" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M12 7.5v9M7.5 12h9"/></symbol>
+  <symbol id="i-advantage" viewBox="0 0 24 24"><path d="M3 19l6-6 4 4 8-8"/><path d="M15 9h6v6"/></symbol>
+  <symbol id="i-guard" viewBox="0 0 24 24"><path d="M12 2.5l8 3v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10v-6z"/><path d="M12 7v10"/></symbol>
+  <symbol id="i-sprint" viewBox="0 0 24 24"><circle cx="15" cy="4" r="2"/><path d="M7 21l3.5-6 3 2.5V22"/><path d="M10.5 15l1.5-6.5 4 3 3.5.5M12 8.5L8 9.5l-2 3"/><path d="M2 8h3M1 12h3"/></symbol>
+  <!-- HUD chrome -->
+  <symbol id="i-stations" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.5"/><circle cx="12" cy="4" r="1.6"/><circle cx="19" cy="8" r="1.6"/><circle cx="19" cy="16" r="1.6"/><circle cx="12" cy="20" r="1.6"/><circle cx="5" cy="16" r="1.6"/><circle cx="5" cy="8" r="1.6"/></symbol>
+  <symbol id="i-weapons" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 1.5v5M12 17.5v5M1.5 12h5M17.5 12h5"/><circle cx="12" cy="12" r="1" fill="currentColor"/></symbol>
+  <symbol id="i-systems" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/><rect x="9.5" y="9.5" width="5" height="5"/><path d="M9 2.5V6M15 2.5V6M9 18v3.5M15 18v3.5M2.5 9H6M2.5 15H6M18 9h3.5M18 15h3.5"/></symbol>
+  <symbol id="i-status" viewBox="0 0 24 24"><path d="M2 12h4l2.5-6 4 12 3-9 2 3H22"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 2.5l8 3v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10v-6z"/></symbol>
+  <symbol id="i-power" viewBox="0 0 24 24"><path d="M13 2L5 13.5h6L10 22l8-11.5h-6z"/></symbol>
+</svg>
+
+<div class="page">
+<h1>Combat HUD — redesign concepts (TNG / lcars-tng)</h1>
+<p class="lede">Three layouts for the same content the HUD carries today — eight bridge stations and their tasks,
+shields, systems and breaches, and status — at the current <b>290px</b> width. Every task gets
+its own line icon (gallery at the bottom); the eight station glyphs are the module's existing
+<code>assets/station-*.svg</code>, worn as a mask so they recolour. Each mock is live: click a station, a task with a
+<b>▸</b> opens its third level, and hovering anything writes its rules text into the readout line, which replaces the
+hover tooltip. <b>Weapons are fired the way the rules say:</b> Tactical's <b>Fire</b> major action opens the ship's
+weapons; picking one offers Roll Attack, Fire Salvo for torpedoes, and the GM's Hit / Miss with no roll. A ground
+character's <b>Attack</b> works the same way. <b>Systems</b> carries the shield bubbles (one per point, click to set,
+blue / yellow / red by how much is left), a <b>Reserve Power</b> lamp — 2e's power is just "have it or not" — and
+the GM's Shaken key. The ship's state is shared by all three mocks: set shields or switch Reserve Power off in one
+and the others follow, and Warp, Regen Shields and Reroute Power grey out while Regain Power lights up. Use the buttons above each mock to jump to a state. Colours are the <code>lcars-tng</code> tokens and
+TNG pastels; <code>lcars-fc</code> and the other eras would follow once a layout is chosen.</p>
+
+<!-- ═════════════ A ═════════════ -->
+<section class="concept">
+  <div class="concept-head"><div class="tag">Concept A</div><h2>Bracket Console — mode tabs and a breadcrumb</h2>
+  <p>The task card's own bracket frame, so the HUD and the cards it posts match. Three mode tabs (Stations, Systems,
+  Status) replace the long scrolling column; under them a breadcrumb bar with a Back cap appears whenever you
+  are below the top level. The screen keeps one fixed height at every level.</p></div>
+  <div class="row">
+    <div class="stage"><div class="presets" data-for="A"></div><div class="hud A" id="hudA"></div></div>
+    <div class="notes"><h3>What changes</h3><ul>
+      <li><b>Size stays put.</b> The HUD is about 440px tall at every level; today it grows to about 900px with every section open.</li>
+      <li><b>Three levels:</b> mode, then station, then option (Prepare's shield and weapon switches, Reroute Power's six systems, Assist's station list). <b>Override</b> goes one step further: pick the station you take over, then its major tasks, each marked +1 Difficulty. Override, Pass and Ready sit at the end of every station's major tasks, as they do today. Each level change rebuilds the screen and keeps its top edge where it is, the way the Token HUD arrowhead menu already works.</li>
+      <li><b>Minor and major tasks look different</b> (angled tan keys and round station-coloured keys), under their own labels. The <b>MINOR / MAJOR</b> lamps show what this officer has left this turn.</li>
+      <li><b>Active states are lit</b> (yellow): an armed Targeting Solution, Evasive Action in force, weapons armed. <b>Unavailable</b> tasks are greyed and the readout gives the reason (no Reserve Power, shields at 0).</li>
+      <li>The readout header always shows shields, power, threat and who is acting, so a player never has to open a tab to check them.</li>
+      <li><b>Command's second seat:</b> when someone sits in the First Officer's slot, a second, striped Command key appears beside the Captain's, with their name. It opens the same Command tasks, and Direct, Rally and Assist taken from it are credited to the First Officer. With the seat empty the key is not drawn. Use <b>First Officer: seated / empty</b> above any mock to see both (B and C get the same extra block and round key, C's marked XO).</li>
+    </ul></div>
+  </div>
+</section>
+
+<!-- ═════════════ B ═════════════ -->
+<section class="concept">
+  <div class="concept-head"><div class="tag">Concept B</div><h2>Elbow Sidebar — the sidebar is the first menu</h2>
+  <p>The classic LCARS panel shape. The coloured blocks down the left are level one: the eight stations, then
+  Systems and Status. Each block shows its glyph and a short code. The right-hand panel always has the full height for
+  level two, a list of tasks with labels, and level three replaces the list in place, with a Back key.</p></div>
+  <div class="row">
+    <div class="stage"><div class="presets" data-for="B"></div><div class="hud B" id="hudB"></div></div>
+    <div class="notes"><h3>What changes</h3><ul>
+      <li><b>Most readable:</b> tasks are full-width rows, each with an icon key and the full name in larger type. Nothing is cut short.</li>
+      <li><b>One click to any station</b> from anywhere. The sidebar never scrolls and never changes.</li>
+      <li>A small arrow beside the sidebar block points at the open panel, which takes that station's colour (Tactical lilac, Sensors blue…).</li>
+      <li>Costs: the sidebar uses 50px of the width, and labels have about 200px. The icons do less work here, because the words are always shown.</li>
+      <li>This is the closest match to the Stardate HUD and the LCARS action ring, so the TNG family stays together.</li>
+    </ul></div>
+  </div>
+</section>
+
+<!-- ═════════════ C ═════════════ -->
+<section class="concept">
+  <div class="concept-head"><div class="tag">Concept C</div><h2>Status Rail + Icon Tray — the glanceable one</h2>
+  <p>What players check most stays on screen at all times: shields, power, threat, and the six systems with breaches
+  coloured in. Only the tray below changes. The stations are one row of round icon keys, tasks are icon tiles
+  in a 4-column grid, and level three opens as a popover over the tray.</p></div>
+  <div class="row">
+    <div class="stage"><div class="presets" data-for="C"></div><div class="hud C" id="hudC"></div></div>
+    <div class="notes"><h3>What changes</h3><ul>
+      <li><b>Everything on one screen:</b> about 480px tall, with the shield bubbles and Reserve Power lamp on the rail, so there is no Systems view to open. Fire is the first Tactical tile; its popover lists the weapons, and a weapon's options replace them, with ◀ Back.</li>
+      <li><b>Leans hardest on the icons:</b> labels are 10.5px under each icon, and the readout gives the full name and rules on hover. It works best once the table knows the icons.</li>
+      <li>A yellow dot on a station key means something there is in force (here, Tactical's Targeting Solution and Helm's Evasive Action).</li>
+      <li>Minor tasks have a dashed top edge and major tasks a solid one. That is subtler than in A or B.</li>
+      <li>Clicking a system cell opens its Reroute / Damage Control options, the same popover the tasks use.</li>
+    </ul></div>
+  </div>
+</section>
+
+<section class="concept">
+  <div class="concept-head"><div class="tag">Ground character</div><h2>Status — the same content in each concept</h2>
+  <p>What the HUD's Status section shows today for a character or NPC, regrouped: <b>vitals</b> (Stress as bubbles,
+  Protection, a worn personal forcefield, and Personal Threat for a Notable / Major NPC), the <b>condition</b> as one
+  ladder — OK, Stunned, Dying, Dead — with the GM's First Aid / Stabilize / Dies keys under whichever applies,
+  <b>what is in force</b> (Prone, Aim, Prepared, Guard, Cover, a declared Assist), <b>injuries</b> with Potency and
+  the treated mark, <b>gear</b> that is broken or burnt out, and the GM's <b>Beam Out</b>. Pick a situation; all
+  six mocks on this page follow it.</p></div>
+  <div class="gstate"><button data-g="healthy">PC · healthy</button><button data-g="hurt">PC · stunned, injured</button><button data-g="dying">PC · dying</button><button data-g="npc">Notable NPC</button></div>
+  <div class="row">
+    <div class="stage"><p class="stage-cap">A · Bracket Console — Status tab</p><div class="hud A" id="hudA2"></div></div>
+    <div class="stage"><p class="stage-cap">B · Elbow Sidebar — STS block</p><div class="hud B" id="hudB2"></div></div>
+    <div class="stage"><p class="stage-cap">C · Status Rail — Stress on the rail, condition in the header, the rest under Status</p><div class="hud C" id="hudC2"></div></div>
+  </div>
+  <div class="notes" style="max-width:900px;margin-top:14px"><ul>
+    <li><b>Stress bubbles</b> work like the shield bubbles: click to set, green / yellow / red by what is left. The header turns to <b>exhausted</b> at 0.</li>
+    <li><b>The condition is one control, not three badges.</b> The GM can click any step to correct it; normally injuries move it. Under it are only the keys that apply now: Clear Stun when Stunned, Stabilize and Dies when Dying, Clear when Dead.</li>
+    <li><b>In force</b> are toggles that light yellow, the same convention as the ship's active tasks. Cover is marked GM. Its Protection is added to the PROT readout.</li>
+    <li><b>Injuries</b>: untreated ones are red with their Potency, treated ones are green. The GM's key marks or clears treatment.</li>
+    <li><b>Gear</b> lists what is out of action (Burnt out, Broken) with its Recharge / Repair key, plus grenade counts.</li>
+    <li><b>A Notable NPC</b> gets a Personal Threat stepper beside its Stress (spent, for example, to avoid a deadly injury) and no forcefield row unless it wears one.</li>
+  </ul></div>
+</section>
+
+<section class="concept">
+  <div class="concept-head"><div class="tag">Icons</div><h2>Task icons — one per task, 24×24 strokes in <code>currentColor</code></h2>
+  <p>One SVG sprite of <code>&lt;symbol&gt;</code>s, so any theme recolours them with CSS. They are drawn to read at 15–22px.
+  The second strip shows the same icons as dark glyphs on a filled key, which is how Concept A uses them.</p></div>
+  <div class="gal" id="gal"></div>
+  <div class="gal dark" id="gal2" style="margin-top:10px"></div>
+</section>
+</div>
+
+<script>
+// ── Shared data: one NPC-crewed Constellation in a fight ───────────────────
+const C = { or:"#f6a726", gold:"#ffcc66", tan:"#ffcc99", peach:"#ff9966", lilac:"#cc99cc", blue:"#9999ff", sky:"#99ccff", rose:"#cc6666", red:"#d92222", green:"#48c76b", yellow:"#ffef3a", dim:"#b78a20" };
+const SHIP = { name: "USS Hathaway", reg: "NCC-2593", shields: [9, 12], reserve: true, shaken: false, threat: 4, momentum: 2, resist: 4,
+  target: "IKS Gr'oth · Medium", };
+const SYSTEMS = [ ["Comms",9,0], ["Computers",10,0], ["Engines",9,1], ["Sensors",10,0], ["Structure",8,2], ["Weapons",10,0] ];
+// Item art, as weapon.img gives it. Relative to docs/, so serve the Foundry Data folder.
+const ICONS = "../../../systems/sta/assets/compendia/icons/";
+const WEAPONS = [
+  { id:"ph", name:"Phaser Banks", short:"Banks", icon:ICONS+"starshipweapons-core/weapon-phaser-bank.svg", type:"energy", dmg:6, q:"Range Close · Energy" },
+  { id:"pa", name:"Phaser Arrays", short:"Arrays", icon:ICONS+"starshipweapons-core/weapon-phaser-array.svg", type:"energy", dmg:5, q:"Range Medium · Energy" },
+  { id:"pt", name:"Photon Torpedoes", short:"Torps ▸", icon:ICONS+"starshipweapons-core/weapon-photon-torpedo.svg", type:"torpedo", dmg:5, q:"High Yield · 3 left", salvo:true },
+];
+const STATUS = [ ["Weapons Armed","weapons",true], ["Shields Raised","shield",true], ["Cloaked","cloak",false], ["Impulse Engaged","impulse",false], ["Warp Prepared","prepwarp",false], ["Tractor Lock","tractor",false] ];
+
+const T = {  // key: [label, icon, minor?, tip]
+  "assist":           ["Assist","assist",0,"Declare which station you are assisting. You will assist in their next major task."],
+  "assist-command":   ["Assist ×2","assist",0,"Command officers may assist TWO stations per major action."],
+  "create-trait":     ["Create Trait","trait",0,"Standard Create Trait action (p.289) — battle plans, strategies, modifications."],
+  "direct":           ["Direct","direct",0,"Control + Command — the target station gains an assist die on their next task."],
+  "rally":            ["Rally","rally",0,"Presence + Command, Difficulty 0 — generate Momentum for now or for the group."],
+  "task-roll":        ["Task Roll","roll",0,"Open the Task Roller for this station with the assigned officer's stats."],
+  "impulse":          ["Impulse","impulse",1,"Move up to 2 zones to anywhere within Long range."],
+  "thrusters":        ["Thrusters","thrusters",1,"Move anywhere within your zone, or safely into Contact (docking, landing)."],
+  "prepare-warp":     ["Prepare Warp","prepwarp",1,"Prepare the ship for Warp — required before the Warp major action."],
+  "attack-pattern":   ["Attack Pattern","pattern",0,"Assist every attack this round with Control + Conn; attacks against the ship are Difficulty −1."],
+  "evasive-action":   ["Evasive Action","evasive",0,"Attacks against the ship become opposed tasks (Daring + Conn). The ship's own attacks are +1 Difficulty."],
+  "maneuver":         ["Maneuver","maneuver",0,"Control + Conn, Difficulty 0, assisted by Engines + Conn — Momentum for difficult terrain."],
+  "ram":              ["Ram","ram",0,"Daring + Conn, Difficulty 2 against a target at Close range. Both ships take collision damage."],
+  "warp":             ["Warp","warp",0,"Requires Reserve Power and Prepare. Move Engines zones, or leave the battlefield."],
+  "damage-control":   ["Damage Control","damage",0,"Presence + Engineering, Difficulty 2 (+1 per extra Potency) — patch one breach."],
+  "transport":        ["Transport","transport",0,"Operate the transporters from the bridge (+1 Difficulty)."],
+  "regain-power":     ["Regain Power","regain",0,"Control + Engineering, Difficulty 1 (+1 each time this scene) — restore Reserve Power."],
+  "regen-shields":    ["Regen Shields","regen",0,"Requires Reserve Power. Control + Engineering, Difficulty 2 — regain shields."],
+  "reroute-power":    ["Reroute Power","reroute",0,"Requires Reserve Power. The chosen system is powered for its next action."],
+  "calibrate-weapons":["Calibrate Weapons","calweap",1,"Your next attack with the ship's weapons deals +1 damage."],
+  "prepare":          ["Prepare","prepare",1,"Raise or lower shields, arm or disarm weapons, or prepare for a task."],
+  "targeting-solution":["Targeting Solution","targeting",1,"Lock onto one vessel in Long range: on the next attack reroll a d20, or choose the system hit."],
+  "defensive-fire":   ["Defensive Fire","deffire",0,"Attacks against the ship become opposed (Daring + Security). Win: 2 Momentum to counterattack."],
+  "modulate-shields": ["Modulate Shields","modulate",0,"Resistance +2 until your next turn. Not possible at 0 shields."],
+  "tractor-beam":     ["Tractor Beam","tractor",0,"Control + Security, Difficulty 2 — immobilise a target at Close range."],
+  "fire":             ["Fire","fire",0,"Select a single energy weapon or torpedo weapon, choose a target, and make an Attack (p.306). Torpedo attacks from player and allied ships add 1 Threat; a salvo adds 3."],
+  "cloak":            ["Cloak","cloak",0,"Engage the cloaking device. Shields drop to 0 while cloaked."],
+  "calibrate-sensors":["Calibrate Sensors","calsens",1,"Next Sensor Operations action: ignore one trait, or reroll 1d20."],
+  "launch-probe":     ["Launch Probe","probe",1,"Launch a probe toward a point of interest."],
+  "reveal":           ["Reveal","reveal",0,"Search for hidden vessels within Long range. Find one and its bearing and mark are reported."],
+  "scan-for-weakness":["Scan for Weakness","weakness",0,"Your next attack against the scanned target gains a bonus."],
+  "sensor-sweep":     ["Sensor Sweep","sweep",0,"Sweep the area for information. The GM reports what you find."],
+  "override":         ["Override","override",0,"Operate the controls of another position: any major action from another station (not Commanding Officer) at +1 Difficulty."],
+  "pass":             ["Pass","pass",0,"Do nothing this turn — forfeit your Major Action."],
+  "ready":            ["Ready","ready",0,"Hold your Major Action to react later in the round. Declare a trigger; if it occurs before your next turn you may act at once."],
+};
+// Ground tasks (character combat HUD)
+const G = {
+  "ground-aim":["Aim","aim",1,"Reroll 1d20 on your next attack."], "ground-prepare":["Prepare","prepare",1,"Prepare for a task that requires it."],
+  "ground-prone":["Drop Prone","prone",1,"Ranged attacks against you +1 Difficulty; melee −1."], "ground-interact":["Interact","interact",1,"Interact with an object in your zone."],
+  "ground-attack":["Attack","attack",0,"Make a melee or ranged attack."], "ground-assist":["Assist","assist",0,"Assist an ally's next task."],
+  "ground-first-aid":["First Aid","firstaid",0,"Daring + Medicine, Difficulty 2 — stabilise a Dying character."], "ground-create-advantage":["Create Advantage","advantage",0,"Create an advantage for the group."],
+  "ground-direct":["Direct","direct",0,"Spend Momentum to let an ally act."], "ground-guard":["Guard","guard",0,"Attacks against you or an ally +1 Difficulty."],
+  "ground-sprint":["Sprint","sprint",0,"Fitness + Conn — move further."], "ground-task":["Task Roll","roll",0,"Open the Task Roller."],
+};
+
+// Stations: colour, glyph, officer, minor/major lists, and states for the mock.
+const ST = [
+  { id:"command", lbl:"Command", code:"CMD", k:C.rose, g:"command", who:"Capt. Ruiz", minor:[], major:["assist-command","create-trait","direct","rally","task-roll"] },
+  { id:"helm", lbl:"Helm", code:"HLM", k:C.or, g:"helm", who:"Lt. T'Vesh", minor:["impulse","thrusters","prepare-warp"], major:["attack-pattern","evasive-action","maneuver","ram","warp","create-trait","assist","task-roll"] },
+  { id:"navigator", lbl:"Navigator", code:"NAV", k:C.gold, g:"navigation", who:"Ens. Okafor", minor:[], major:["create-trait","assist","task-roll"] },
+  { id:"comms", lbl:"Comms", code:"COM", k:C.tan, g:"comms", who:"Lt. Haas", minor:[], major:["damage-control","transport","create-trait","assist","task-roll"] },
+  { id:"operations", lbl:"Ops / Eng", code:"OPS", k:C.peach, g:"operations", who:"Lt. Cmdr. Vel", minor:[], major:["regen-shields","reroute-power","regain-power","damage-control","transport","create-trait","assist","task-roll"] },
+  { id:"tactical", lbl:"Tactical", code:"TAC", k:C.lilac, g:"tactical", who:"Lt. Brandt", minor:["calibrate-weapons","prepare","targeting-solution"], major:["fire","defensive-fire","modulate-shields","tractor-beam","cloak","create-trait","assist","task-roll"] },
+  { id:"sensors", lbl:"Sensors", code:"SCI", k:C.blue, g:"science", who:"Lt. Ishida", minor:["calibrate-sensors","launch-probe"], major:["reveal","scan-for-weakness","sensor-sweep","create-trait","assist","task-roll"] },
+  { id:"medical", lbl:"Medical", code:"MED", k:C.sky, g:"medical", who:"Dr. Amari", minor:[], major:["create-trait","assist","task-roll"] },
+];
+const COMMON = ["override","pass","ready"];
+// Command is the only two-seat station (COMMAND_SEATS: Captain at 0, First Officer at 1).
+// When the First Officer's seat is filled, the station list gains a second Command key for them;
+// it opens the same tasks, credited to the First Officer (resolveActingOfficer's actingActorId).
+let FIRST_OFFICER = "Cmdr. Okonkwo";
+function stations() {
+  const out = [];
+  for (const x of ST) {
+    out.push(x.id === "command" ? Object.assign(Object.create(x), { seat: "Captain" }) : x);
+    if (x.id === "command" && FIRST_OFFICER)
+      out.push(Object.assign(Object.create(x), { id: "command-fo", seat: "First Officer", code: "XO", who: FIRST_OFFICER }));
+  }
+  return out;
+}
+const stationOf = id => stations().find(x => x.id === id) ?? (id === "command-fo" ? stations()[0] : undefined);
+const seatLbl = x => x.seat === "First Officer" ? "First Officer" : x.lbl;
+// A ground character has no stations: its actions are one pseudo-station.
+const GW = [ { id:"t2", name:"Type-2 Phaser", icon:ICONS+"weapons-core/phaser-type-2.webp", dmg:3, q:"Ranged · Stun or Deadly" }, { id:"un", name:"Unarmed Strike", icon:ICONS+"weapons-core/unarmed-strike.webp", dmg:1, q:"Melee · Knockdown" } ];
+const GROUND = { id:"ground", lbl:"Actions", code:"ACT", k:C.or, g:"tactical", get who() { return GSTATE.name; },
+  minor: Object.keys(G).filter(k => G[k][2]), major: Object.keys(G).filter(k => !G[k][2]) };
+for (const x of ST) x.major.push(...COMMON);
+const LIT = { "targeting-solution":1, "evasive-action":1 };
+const OFF_BASE = { "cloak":"No cloaking device fitted.", "warp":"Prepare Warp first (minor action)." };
+// Reserve Power is on or off. Without it these tasks cannot be taken; with it, Regain Power has nothing to do.
+const NEEDS_RESERVE = ["warp","regen-shields","reroute-power"];
+const OFF = new Proxy({}, { get: (_, k) => OFF_BASE[k]
+  ?? (!SHIP.reserve && NEEDS_RESERVE.includes(k) ? "No Reserve Power — use Regain Power (Ops / Eng) first." : undefined)
+  ?? (SHIP.reserve && k === "regain-power" ? "Reserve Power is already available." : undefined) });
+function shieldColour() { const p = SHIP.shields[0] / SHIP.shields[1]; return p > .5 ? C.sky : p > .25 ? C.yellow : C.red; }
+function shieldBlock({ title = true, lamps = true } = {}) {
+  const [v, m] = SHIP.shields, col = shieldColour();
+  return `<div class="shblk" style="--bc:${col}">
+    ${title ? `<div class="sh-h">Shields <b>${v} / ${m}</b><span class="pct">${Math.round(v / m * 100)}%</span></div>` : ""}
+    <div class="bubs">${Array.from({ length: m }, (_, i) => `<button class="bub ${i < v ? "on" : ""}" data-shd="${i}" ${hov("Shields " + (i < v ? i : i + 1) + " / " + m, "Click to set shields to this point.")}></button>`).join("")}</div>
+    ${lamps ? `<div class="lamps"><button class="rsv ${SHIP.reserve ? "on" : ""}" data-rsv ${hov("Reserve Power", SHIP.reserve ? "Available — Warp, Regen Shields and Reroute Power may spend it. GM: click to mark it spent." : "Spent — Regain Power restores it. GM: click to restore.")}><i></i>Reserve Power<b>${SHIP.reserve ? "Ready" : "Spent"}</b></button>
+      <button class="shk ${SHIP.shaken ? "on" : ""}" data-shaken ${hov("Shaken", "GM: set or clear the ship's Shaken status.")}>SHAKEN</button></div>` : ""}
+  </div>`;
+}
+// ── A ground character's status: one shared state, drawn by all three concepts ──
+const GSTATE = {};
+const GPRESETS = {
+  healthy: { name:"Lt. Brandt", npc:false, stress:[8,11], prot:2, ff:"ready", cond:"ok", threat:0,
+    st:{ prone:false, aim:true, prepare:false, guard:false, cover:false, assist:false },
+    inj:[], gear:[{ n:"Type-2 Phaser", s:"Ready" }, { n:"Pulse Grenade", s:"×2" }] },
+  hurt: { name:"Lt. Brandt", npc:false, stress:[0,11], prot:2, ff:"ready", cond:"stun", threat:0,
+    st:{ prone:true, aim:false, prepare:false, guard:false, cover:true, assist:false },
+    inj:[{ n:"Disruptor Burn", p:2, t:false, stun:true }, { n:"Cracked Ribs", p:1, t:true }],
+    gear:[{ n:"Type-2 Phaser", s:"Burnt out", bad:true, k:"Recharge" }, { n:"Pulse Grenade", s:"×1" }] },
+  dying: { name:"Lt. Brandt", npc:false, stress:[0,11], prot:2, ff:"burnt", cond:"dying", threat:0,
+    st:{ prone:true, aim:false, prepare:false, guard:false, cover:false, assist:false },
+    inj:[{ n:"Bat'leth Wound", p:3, t:false }], gear:[{ n:"Personal Forcefield", s:"Burnt out", bad:true, k:"Recharge" }] },
+  npc: { name:"Klingon Warrior", npc:true, stress:[6,9], prot:1, ff:null, cond:"ok", threat:3,
+    st:{ prone:false, aim:false, prepare:false, guard:true, cover:false, assist:false },
+    inj:[], gear:[{ n:"Disruptor Pistol", s:"Ready" }, { n:"D'k tahg", s:"Ready" }] },
+};
+const setGState = k => Object.assign(GSTATE, structuredClone(GPRESETS[k]));
+setGState("healthy");
+const COND = [["ok","OK",C.green],["stun","Stunned",C.gold],["dying","Dying",C.red],["dead","Dead","#8a8478"]];
+const STANCES = [["prone","Prone","prone"],["aim","Aim Ready","aim"],["prepare","Prepared","prepare"],["guard","Guarding","guard"],["cover","In Cover","shield",1],["assist","Assisting","assist"]];
+const STANCE_TIP = { prone:"Ranged attacks against you +1 Difficulty; melee attacks −1. Standing is a minor action.", aim:"Reroll 1d20 on your next attack.", prepare:"Ready for a task that needs preparing.", guard:"Attacks against you (or the ally you guard) +1 Difficulty until your next turn.", cover:"GM: the character is in cover — Protection from the cover applies.", assist:"Declared — will assist the next task of the chosen ally." };
+function stressColour() { const p = GSTATE.stress[0] / GSTATE.stress[1]; return p > .6 ? C.green : p > .25 ? C.yellow : C.red; }
+function groundVitals({ stress = true, rest = true } = {}) {
+  const [v, m] = GSTATE.stress, col = stressColour(), c = COND.find(x => x[0] === GSTATE.cond);
+  const gm = { stun: `<button class="gmk" style="--k:${C.green}" data-gs="aid" ${hov("First Aid — Clear Stun","GM: the First Aid task succeeded. Removes Stunned.")}>${ico("firstaid")}First Aid · Clear Stun</button>`,
+    dying: `<button class="gmk" style="--k:${C.green}" data-gs="aid" ${hov("Stabilize","GM: the First Aid task succeeded. Removes Dying.")}>${ico("firstaid")}Stabilize</button><button class="gmk" style="--k:${C.rose}" data-gs="dies" ${hov("Dies","GM: no treatment received — the character dies.")}>Dies</button>`,
+    dead: `<button class="gmk" style="--k:${C.tan}" data-gs="clear" ${hov("Clear","GM: remove Dead (a retcon, or a miracle).")}>Clear Dead · GM</button>` }[GSTATE.cond];
+  const stressHtml = `<div class="shblk" style="--bc:${col}"><div class="sh-h">${GSTATE.npc ? "Stress" : "Stress"} <b>${v} / ${m}</b><span class="pct">${v === 0 ? "exhausted" : Math.round(v / m * 100) + "%"}</span></div>
+      <div class="bubs">${Array.from({ length: m }, (_, i) => `<button class="bub ${i < v ? "on" : ""}" data-gs="stress:${i}" ${hov("Stress " + (i < v ? i : i + 1) + " / " + m, "Click to set Stress to this point.")}></button>`).join("")}</div></div>
+    ${GSTATE.npc ? `<div class="thr">Personal Threat <button data-gs="thr:-1" ${hov("Spend 1 Threat","GM: spend from this NPC's personal Threat — e.g. to avoid a deadly injury.")}>−</button><b>${GSTATE.threat}</b><button data-gs="thr:1" ${hov("Add 1 Threat","GM: add to this NPC's personal Threat.")}>+</button><small>GM only</small></div>` : ""}`;
+  const restHtml = `<div class="vrow"><span class="vt" ${hov("Protection","From worn armour (and cover, when in cover).")}>${ico("guard")}PROT <b>${GSTATE.prot + (GSTATE.st.cover ? 1 : 0)}</b></span>
+      ${GSTATE.ff ? `<button class="ffl ${GSTATE.ff === "ready" ? "on" : "burnt"}" data-gs="ff" ${hov("Personal Forcefield", GSTATE.ff === "ready" ? "Working — may be sacrificed to turn a Deadly injury into a Stun." : "Burnt out — click to recharge.")}><i></i>Forcefield<b>${GSTATE.ff === "ready" ? "Ready" : "Burnt out"}</b></button>` : ""}</div>
+    <div class="gs-lbl">Condition</div>
+    <div class="ladder">${COND.map(x => `<button class="${x[0] === GSTATE.cond ? "on" : ""}" style="--lc:${x[2]}" data-gs="cond:${x[0]}" ${hov(x[1], { ok:"Able to act.", stun:"Stunned — cannot act until First Aid or the scene ends.", dying:"Dying — dies at the end of the scene unless stabilised.", dead:"Dead." }[x[0]] + " GM: click to set.")}>${x[1]}</button>`).join("")}</div>
+    ${gm ? `<div class="gmrow">${gm}</div>` : `<div class="gs-hint">Injuries set this. GM can click to correct it.</div>`}`;
+  return (stress ? stressHtml : "") + (rest ? restHtml : "");
+}
+function groundStatus({ vitals = true } = {}) {
+  const inj = GSTATE.inj.length ? GSTATE.inj.map((x, i) => `<div class="inj ${x.t ? "tr" : ""}" style="--k:${x.t ? C.tan : C.green}" ${hov(x.n, x.t ? "Treated — no longer imposes its penalty. GM: click ✕ to clear the treated mark." : `Potency ${x.p}${x.stun ? " · Stun" : " · Deadly"} — +${x.p} Difficulty until treated.`)}><span>${x.n}</span><small>${x.t ? "✚ Treated" : "Potency " + x.p}</small><button data-gs="inj:${i}">${x.t ? "✕" : "Treat"}</button></div>`).join("")
+    : `<div class="gs-none">No injuries.</div>`;
+  const gear = GSTATE.gear.map((g, i) => `<div class="gr ${g.bad ? "bad" : ""}" ${hov(g.n, g.bad ? "Out of action — " + g.s + "." : g.s)}><span>${g.n}</span><small>${g.s}</small>${g.k ? `<button data-gs="gear:${i}">${g.k}</button>` : "<span></span>"}</div>`).join("");
+  return `<div class="gs">${groundVitals({ stress: vitals })}
+    <div class="gs-lbl">In force</div>
+    <div class="chips">${STANCES.map(([k, l, ic, gm]) => `<button class="chip ${GSTATE.st[k] ? "on" : ""}" style="--k:${C.sky}" data-gs="st:${k}" ${hov(l + (gm ? " · GM" : ""), STANCE_TIP[k])}>${ico(ic)}<span>${l}</span>${gm ? "<sup>GM</sup>" : ""}</button>`).join("")}</div>
+    <div class="gs-lbl">Injuries</div>${inj}
+    <div class="gs-lbl">Gear</div>${gear}
+    <div class="gs-lbl">GM</div>
+    <div class="gmrow"><button class="gmk" style="--k:${C.lilac}" data-gs="beam" ${hov("Beam Out","GM: open the transporter with this character queued.")}>${ico("transport")}Beam Out</button><button class="gmk" style="--k:${C.tan}" ${hov("Add Injury","GM: add an injury by name and Potency.")}>+ Injury</button></div></div>`;
+}
+const rsvDot = () => `<span class="rsvdot ${SHIP.reserve ? "on" : ""}"><i></i>${SHIP.reserve ? "RESERVE" : "NO RESERVE"}</span>`;
+const MINOR_SPENT = { tactical: true };   // Tactical has used its minor this turn
+// Third-level menus
+const SUB = {
+  "prepare": () => [["Raise Shields","shield",0],["Lower Shields","shield",0],["Arm Weapons","weapons",1],["Disarm Weapons","weapons",0],["Prepare a Task","roll",0]],
+  "reroute-power": () => SYSTEMS.map(s => [s[0],"reroute",0,s[1]]),
+  "targeting-solution": () => [["Reroll a d20","roll",0],["Choose System Hit","systems",1]],
+  "assist": () => ST.map(s => [s.lbl, s.g, 0, null, true]),
+  "assist-command": () => ST.map(s => [s.lbl, s.g, 0, null, true]),
+  "direct": () => ST.map(s => [s.lbl, s.g, 0, null, true]),
+  "damage-control": () => SYSTEMS.filter(s => s[2]).map(s => [`${s[0]} breach`,"damage",0,"×"+s[2]]),
+  "defensive-fire": () => WEAPONS.filter(w => w.type === "energy").map(w => [w.name, w.icon, 0, w.dmg]),
+  "transport": () => [["Beam Aboard","transport",0],["Beam Away","transport",0],["Site to Site","transport",0]],
+  "override": (cur) => ST.filter(x => x.id !== "command" && x.id !== cur).map(x => [x.lbl, x.g, 0, "▸", true, "ovr:" + x.id]),
+  "fire": () => WEAPONS.map(w => [w.name, w.icon, 0, "Dmg " + w.dmg, false, "wpn:" + w.id]),
+  "ground-attack": () => GW.map(w => [w.name, w.icon, 0, "Sev " + w.dmg, false, "gwp:" + w.id]),
+};
+// Picking a weapon: roll the attack, or (GM) apply a hit or a miss with no roll.
+function weaponOpts(w, torpedo) {
+  return [["Roll Attack","roll",0,(torpedo?"+1 Threat":""),false,null,null],
+    ...(torpedo ? [["Fire Salvo","salvo",0,"+3 Threat",false,null,C.peach]] : []),
+    ["Hit · GM","fire",0,"no roll",false,null,C.green], ["Miss · GM","pass",0,"no roll",false,null,C.rose]];
+}
+const PARENT = key => key?.startsWith("ovr:") ? "override" : key?.startsWith("wpn:") ? "fire" : key?.startsWith("gwp:") ? "ground-attack" : null;
+const optColor = (o, fb) => o[6] ?? (o[4] ? ST.find(x => x.lbl === o[0]).k : fb);
+const weaponOf = key => key.startsWith("wpn:") ? WEAPONS.find(w => w.id === key.slice(4)) : key.startsWith("gwp:") ? GW.find(w => w.id === key.slice(4)) : null;
+function getSub(key, cur) {
+  const w = weaponOf(key); if (w) return weaponOpts(w, w.type === "torpedo");
+  if (key.startsWith("ovr:")) {
+    const x = ST.find(y => y.id === key.slice(4));
+    return x.major.filter(k => !COMMON.includes(k) && !OFF[k] && !["assist","assist-command","create-trait","task-roll"].includes(k))
+      .map(k => [T[k][0], T[k][1], 0, "+1 Diff", false, OFF[k] ? null : null]);
+  }
+  return SUB[key](cur);
+}
+const titleOf = key => key.startsWith("ovr:") ? "Override › " + ST.find(y => y.id === key.slice(4)).lbl
+  : key.startsWith("wpn:") ? "Fire › " + weaponOf(key).name : key.startsWith("gwp:") ? "Attack › " + weaponOf(key).name
+  : key.startsWith("sys:") ? key.slice(4) : (T[key] || G[key])[0];
+const iconOf = key => key.startsWith("ovr:") ? "override" : key.startsWith("sys:") ? "systems" : weaponOf(key)?.icon ?? (T[key] || G[key])[1];
+const tipOfSub = key => key.startsWith("ovr:") ? "Taken from this station's controls: +1 Difficulty for sub-optimal controls."
+  : key.startsWith("wpn:") ? `Target ${SHIP.target} · ${weaponOf(key).q}` : key.startsWith("gwp:") ? `Target Klingon Warrior · Close · ${weaponOf(key).q}` : (SUBTIP[key] ?? "");
+const SUBTIP = {
+  "override": "Pick the station whose controls you take over. Not the Commanding Officer.",
+  "prepare": "Pick one. Raised shields return to their maximum; lowered shields are 0.",
+  "reroute-power": "Spend Reserve Power — the system is powered for its next action.",
+  "targeting-solution": "Lock is set on IKS Gr'oth. Choose the benefit to keep.",
+  "assist": "Pick the station to assist on its next major task.", "assist-command": "Pick up to two stations.",
+  "direct": "Pick the station that gains the assist die.", "damage-control": "Pick the breach to patch.",
+  "defensive-fire": "Pick the energy weapon to cover the ship with.", "transport": "Then pick on the canvas.",
+  "fire": "Target IKS Gr'oth · Medium. Pick the weapon to fire.", "ground-attack": "Target Klingon Warrior · Close. Pick the weapon.",
+};
+
+const ico = (n, cls = "i") => `<svg class="${cls}"><use href="#i-${n}"/></svg>`;
+const glyph = n => `<span class="st" style="--g:url('../assets/station-${n}.svg')"></span>`;
+const segs = (v, m, col) => `<span class="seg" style="--g:${col}">${Array.from({length:m},(_,i)=>`<i${i<v?"":" class=off"}></i>`).join("")}</span>`;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const tipOf = k => (T[k] || G[k])?.[3] || "";
+const isGlyph = n => ST.some(s => s.g === n);
+const isImg = n => String(n).includes("/");
+const itemImg = src => `<span class="wimg" style="background-image:url('${src}')"></span>`;
+const anyIco = n => isImg(n) ? itemImg(n) : isGlyph(n) ? glyph(n) : ico(n);
+// a hover readout: [title, text]
+const hov = (t, s) => `data-rt="${esc(t)}" data-rs="${esc(s)}"`;
+
+// state per concept
+const S = { A: { mode:"stations", st:null, sub:null, ground:false }, B: { mode:"tactical", sub:null, ground:false }, C: { st:"tactical", sub:null, ground:false } };
+
+// ══════════════ Concept A ══════════════
+function renderA(el = document.getElementById("hudA"), s = S.A) {
+  const tabs = s.ground ? [["actions","Actions","stations",C.or],["status","Status","status",C.sky]]
+                        : [["stations","Stations","stations",C.or],["systems","Systems","systems",C.peach],["status","Status","status",C.sky]];
+  const station = s.ground ? GROUND : stationOf(s.st);
+  const onTasks = s.mode === "stations" || s.mode === "actions";
+  let crumb = "", body = "";
+  if (s.mode === "stations" && !station) {
+    body = `<div class="lbl">Bridge stations</div><div class="grid4">${stations().map(x => `<button class="key sta ${x.seat === "First Officer" ? "fo" : ""}" style="--k:${x.k}" data-st="${x.id}" ${hov(x.seat ? "Command · " + x.seat : x.lbl, x.who + " — " + (x.minor.length+x.major.length) + " tasks" + (x.seat === "First Officer" ? ". Direct, Rally and Assist taken here are credited to the First Officer." : ""))}>${glyph(x.g)}<span>${x.seat === "First Officer" ? "First Off." : x.lbl}</span><small>${x.who.split(" ").pop()}</small>${(x.id==="tactical"||x.id==="helm")?'<span class="badge">●</span>':""}</button>`).join("")}</div>`;
+  } else if (onTasks && station && !s.sub) {
+    crumb = s.ground ? "" : crumbA(["Bridge", seatLbl(station)], station.who, station.k);
+    const ms = MINOR_SPENT[station.id];
+    body = `${station.minor.length ? `<div class="lbl">Minor${ms ? " · used" : ""}</div><div class="grid3">${station.minor.map(k => keyA(k, C.tan, true)).join("")}</div>` : ""}
+            <div class="lbl">Major</div><div class="grid3">${station.major.map(k => keyA(k, station.k)).join("")}</div>`;
+  } else if (onTasks && s.sub) {
+    crumb = crumbA([s.ground ? "Actions" : "Bridge", ...(s.ground ? [] : [seatLbl(station)]), ...titleOf(s.sub).split(" › ")], station.who, station.k);
+    body = `<div class="lbl">${esc(tipOfSub(s.sub))}</div><div class="list">${getSub(s.sub, s.st).map(o => `<button ${o[5]?`data-go="${o[5]}"`:""} class="rowk ${o[2]?"lit":""} ${o[4]||o[6]?"fill":""}" style="--k:${optColor(o, station.k)}" ${hov(o[0], tipOfSub(s.sub))}>${anyIco(o[1])}<span>${o[0]}</span>${o[3]!=null?`<b>${o[3]}</b>`:""}</button>`).join("")}</div>`;
+  } else if (s.mode === "systems") {
+    body = `${shieldBlock()}<div class="lbl">Systems</div><div class="sys">${SYSTEMS.map(y => `<div class="sysc ${y[2]?"hurt":""}" style="--k:${C.peach}" ${hov(y[0], y[2] ? `${y[2]} breach${y[2]>1?"es":""} — Damage Control from Ops or Comms` : "No breaches")}><div class="h"><span>${y[0]}</span><b>${y[1]}</b></div><div class="br">${y[2] ? Array.from({length:y[2]},()=>"<i></i>").join("")+` breach${y[2]>1?"es":""}` : "nominal"}</div></div>`).join("")}</div>
+      <div class="lbl">Crew quality · GM</div><div class="grid4">${["Basic","Proficient","Talented","Exceptional"].map((q,i)=>`<button class="key" style="--k:${i===2?C.yellow:C.tan};min-height:26px;font-size:11px">${q}</button>`).join("")}</div>`;
+  } else if (s.mode === "status" && s.ground) {
+    body = groundStatus();
+  } else if (s.mode === "status") {
+    body = `<div class="lbl">Conditions</div><div class="grid3">${STATUS.map(z => `<button class="key ${z[2]?"lit":""}" style="--k:${C.sky}" ${hov(z[0], z[2] ? "In force — click to clear" : "Click to set")}>${ico(z[1])}<span>${z[0]}</span></button>`).join("")}</div>`;
+  }
+  const econ = station && !s.sub ? `<span class="pip ${MINOR_SPENT[station.id]?"":"on"}" style="--g:${C.tan}"><i></i>Minor</span><span class="pip on" style="--g:${station.k}"><i></i>Major</span>` : `<span>Round 3 · Turn 2</span>`;
+  el.innerHTML = `<div class="brk tl"></div><div class="brk tr"></div><div class="brk bl"></div><div class="brk br"></div><div class="side-r"></div>
+    <div class="top"><div class="bar"></div><span class="ttl">${s.ground ? GSTATE.name : SHIP.name}</span><span class="cls">${s.ground ? (GSTATE.npc ? "NOTABLE NPC" : "LT · SECURITY") : SHIP.reg}</span><div class="bar"></div></div>
+    <div class="read">${s.ground ? `<div><span>STRESS</span>${segs(GSTATE.stress[0],GSTATE.stress[1],stressColour())}<b>${GSTATE.stress[0]}</b></div><div><span>STATE</span><b style="margin-left:0;color:${COND.find(x=>x[0]===GSTATE.cond)[2]}">${COND.find(x=>x[0]===GSTATE.cond)[1].toUpperCase()}</b></div>`
+      : `<div><span>SHIELD</span>${segs(SHIP.shields[0],SHIP.shields[1],shieldColour())}<b>${SHIP.shields[0]}</b></div><div style="color:var(--gold);font-size:11px;letter-spacing:.08em">${rsvDot()}</div>`}
+      <div class="turn">${econ}${s.ground && !GSTATE.npc ? "" : `<span>THREAT <b style="color:${C.rose}">${s.ground ? GSTATE.threat : SHIP.threat}</b></span>`}</div></div>
+    <div class="tabs">${tabs.map(t => `<button class="tab ${s.mode===t[0]?"on":""}" style="--tc:${t[3]}" data-mode="${t[0]}">${ico(t[2])}${t[1]}</button>`).join("")}</div>
+    ${crumb}<div class="scr">${body}</div>
+    <div class="foot"><div class="rd" data-rd>${readoutDefault(s)}</div></div>`;
+}
+function keyA(k, col, minor) {
+  const t = T[k] || G[k], off = OFF[k], lit = LIT[k], sub = SUB[k];
+  return `<button class="key ${minor?"minor":""} ${lit?"lit":""} ${off?"off":""}" style="--k:${col}" data-task="${k}" ${hov(t[0], off ? "Unavailable — " + off : t[3])}>${ico(t[1])}<span>${t[0]}</span>${sub?'<span class="more">▸</span>':""}</button>`;
+}
+function groundGridA() {
+  const mi = Object.entries(G).filter(([,v]) => v[2]), ma = Object.entries(G).filter(([,v]) => !v[2]);
+  const k = ([key,v],col,minor) => `<button class="key ${minor?"minor":""}" style="--k:${col}" ${hov(v[0],v[3])}>${ico(v[1])}<span>${v[0]}</span></button>`;
+  return `<div class="lbl">Minor</div><div class="grid4">${mi.map(e=>k(e,C.tan,1)).join("")}</div><div class="lbl">Major</div><div class="grid4">${ma.map(e=>k(e,C.or)).join("")}</div>`;
+}
+function crumbA(parts, who, col) {
+  if (parts.length > 3) { parts = parts.slice(1); who = ""; }
+  return `<div class="crumb" style="--c:${col}"><button class="back" data-back>◀</button><div class="path">${parts.map((p,i)=> i < parts.length-1 ? `<em>${p}</em><em>›</em>` : `<span>${p}</span>`).join("")}<span class="who">${who}</span></div></div>`;
+}
+function readoutDefault(s) {
+  if (s.sub) return `<b>${esc(titleOf(s.sub))}</b> — ${esc(tipOfSub(s.sub))}`;
+  if (s.ground && s.mode === "status") return `<b>Status</b> — hover anything for what it does; GM keys are marked.`;
+  if (s.ground) return `<b>Actions</b> — minor tasks are angled, major tasks round.`;
+  if (s.st) return `<b>${seatLbl(stationOf(s.st))}</b> — hover a task for its rules; ▸ opens more choices.`;
+  return `<b>Ready</b> — pick a station. ● marks one with something in force.`;
+}
+
+// ══════════════ Concept B ══════════════
+function renderB(el = document.getElementById("hudB"), s = S.B) {
+  const side = s.ground
+    ? [["actions","ACT","stations",C.or],["status","STS","status",C.sky]].map(b => `<button class="blk ${s.mode===b[0]?"on":""}" style="--k:${b[3]}" data-mode="${b[0]}">${ico(b[2])}<small>${b[1]}</small></button>`).join("")
+    : stations().map(x => `<button class="blk ${s.mode===x.id?"on":""} ${x.seat === "First Officer" ? "fo" : ""}" style="--k:${x.k}" data-mode="${x.id}" ${hov(x.lbl, x.who)}>${glyph(x.g)}<small>${x.code}</small></button>`).join("")
+      + [["systems","SYS","systems",C.peach,1],["status","STS","status",C.sky]].map(b => `<button class="blk ${b[4]?"gap":""} ${s.mode===b[0]?"on":""}" style="--k:${b[3]}" data-mode="${b[0]}">${ico(b[2])}<small>${b[1]}</small></button>`).join("");
+  const station = s.ground && s.mode === "actions" ? GROUND : stationOf(s.mode);
+  let main = "";
+  const tr = (k, col, minor) => { const t = T[k] || G[k], off = OFF[k], lit = LIT[k];
+    return `<button class="tr ${lit?"lit":""} ${off?"off":""}" style="--k:${minor?C.tan:col}" data-task="${k}" ${hov(t[0], off ? "Unavailable — " + off : t[3])}><span class="ic">${ico(t[1])}</span><span class="nm">${t[0]}${lit?' <span class="state">· ACTIVE</span>':""}</span><span class="chev">${SUB[k]?"▸":""}</span></button>`; };
+  if (false) {
+  } else if (station && !s.sub) {
+    main = `<div class="ph" style="--k:${station.k}"><h4>${seatLbl(station)}</h4><small>${station.who}</small></div>
+      <div class="econ"><span class="${MINOR_SPENT[station.id]?"":"on"}" style="--g:${C.tan}"><i></i>MINOR</span><span class="on" style="--g:${station.k}"><i></i>MAJOR</span></div>
+      ${station.minor.length ? `<div class="grp">Minor</div>${station.minor.map(k => tr(k, station.k, 1)).join("")}` : ""}
+      <div class="grp">Major</div>${station.major.map(k => tr(k, station.k)).join("")}`;
+  } else if (station && s.sub) {
+    main = `<div class="ph" style="--k:${station.k}"><button class="bk" data-back>◀ ${station.code}</button><h4>${titleOf(s.sub).split(" › ").pop()}</h4></div><div class="grp">${esc(PARENT(s.sub) ? titleOf(PARENT(s.sub)) + " · " + tipOfSub(s.sub) : tipOfSub(s.sub))}</div>
+      ${getSub(s.sub, s.mode).map(o => `<button ${o[5]?`data-go="${o[5]}"`:""} class="tr ${o[2]?"lit":""}" style="--k:${optColor(o, station.k)}" ${hov(o[0], tipOfSub(s.sub))}><span class="ic">${anyIco(o[1])}</span><span class="nm">${o[0]}${o[2]?' <span class="state">· ON</span>':""}</span><span class="chev" style="color:#fff">${o[3]??""}</span></button>`).join("")}`;
+  } else if (s.mode === "systems") {
+    main = `<div class="ph" style="--k:${C.peach}"><h4>Systems</h4><small>Resist ${SHIP.resist}</small></div>${shieldBlock()}
+      ${SYSTEMS.map(y => `<div class="sysr" ${hov(y[0], y[2] ? `${y[2]} breach(es)` : "nominal")}><span>${y[0]}</span><span class="br">${Array.from({length:y[2]},()=>"<i></i>").join("")}</span><b>${y[1]}</b></div>`).join("")}`;
+  } else if (s.ground) {
+    main = `<div class="ph" style="--k:${C.sky}"><h4>Status</h4><small>${GSTATE.name}</small></div>${groundStatus()}`;
+  } else {
+    main = `<div class="ph" style="--k:${C.sky}"><h4>Status</h4></div>${STATUS.map(z => `<button class="tr ${z[2]?"lit":""}" style="--k:${C.sky}"><span class="ic">${ico(z[1])}</span><span class="nm">${z[0]}</span><span class="chev">${z[2]?"ON":""}</span></button>`).join("")}`;
+  }
+  el.innerHTML = `<div class="elbow-t"></div><div class="head"><div class="bar"><span>${s.ground?GSTATE.name:SHIP.name}</span></div>
+      <div class="rd">${s.ground ? `<span>STR <b>${GSTATE.stress.join("/")}</b></span><span>PROT <b>${GSTATE.prot}</b></span><span style="color:${COND.find(x=>x[0]===GSTATE.cond)[2]}">${COND.find(x=>x[0]===GSTATE.cond)[1].toUpperCase()}</span>` : `<span>SHD <b>${SHIP.shields.join("/")}</b></span><span style="color:var(--gold)">${rsvDot()}</span><span>RES <b>${SHIP.resist}</b></span>`}${s.ground && !GSTATE.npc ? "" : `<span style="margin-left:auto">THR <b style="color:${C.rose}">${s.ground ? GSTATE.threat : SHIP.threat}</b></span>`}</div></div>
+    <div class="side">${side}<div class="blk fill"></div></div>
+    <div class="main">${main}</div>
+    <div class="elbow-b"></div><div class="foot"><div class="rd" data-rd><b style="color:${C.or}">READY</b> — hover anything for its rules.</div><div class="bar"></div></div>`;
+}
+
+// ══════════════ Concept C ══════════════
+function renderC(el = document.getElementById("hudC"), s = S.C) {
+  const station = s.ground ? GROUND : stationOf(s.st);
+  const tl = ([k, t], col, minor) => { const off = OFF[k], lit = LIT[k];
+    return `<button class="tl ${minor?"mi":""} ${lit?"lit":""} ${off?"off":""}" style="--k:${minor?C.tan:col}" data-task="${k}" ${hov(t[0], (minor?"Minor · ":"Major · ") + (off ? "Unavailable — " + off : t[3]))}>${ico(t[1])}<span>${t[0]}</span>${SUB[k]?'<span class="more">▸</span>':""}</button>`; };
+  let tiles, th;
+  th = `<span>${seatLbl(station)}</span><span>${station.who}</span>`;
+  tiles = [...station.minor.map(k => tl([k, T[k] || G[k]], station.k, 1)), ...station.major.map(k => tl([k, T[k] || G[k]], station.k))].join("");
+  let pop = "";
+  if (s.sub) {
+    const opts = getSub(s.sub, s.st);
+    const ttl = titleOf(s.sub);
+    pop = `<div class="pop"><div class="ph">${anyIco(iconOf(s.sub))}${esc(ttl)}<button data-back>${PARENT(s.sub)?"◀ Back":"Close"}</button></div>
+      <div class="opts">${opts.map(o => `<button ${o[5]?`data-go="${o[5]}"`:""} class="op ${o[2]?"lit":""}" style="--k:${optColor(o, station.k)}" ${hov(o[0], tipOfSub(s.sub))}>${anyIco(o[1])}<span>${o[0]}</span>${o[3]!=null?`<b>${o[3]}</b>`:""}</button>`).join("")}</div></div>`;
+  }
+  const pct = SHIP.shields[0] / SHIP.shields[1] * 100;
+  el.innerHTML = `<div class="hd"><span class="nm">${s.ground ? GSTATE.name : SHIP.name}</span>
+      ${s.ground ? `<span class="v">${COND.find(x=>x[0]===GSTATE.cond)[1].toUpperCase()}</span><span class="v">${ico("status")}${GSTATE.stress.join("/")}</span>${GSTATE.npc ? `<span class="v" style="color:#5a0000">THR ${GSTATE.threat}</span>` : ""}` : `<span class="v">${ico("power")}${SHIP.reserve ? "RSV" : "—"}</span><span class="v" style="color:#5a0000">THR ${SHIP.threat}</span>`}</div>
+    ${s.ground ? `<div class="rail">${groundVitals({ rest: false })}</div><div class="cmode">${[["actions","Actions","stations",C.or],["status","Status","status",C.sky]].map(m => `<button class="${(s.view ?? "actions") === m[0] ? "on" : ""}" style="--k:${m[3]}" data-cview="${m[0]}">${ico(m[2])}${m[1]}</button>`).join("")}</div>`
+    : `<div class="rail">${shieldBlock()}
+      <div class="syss">${SYSTEMS.map(y => `<div class="sy b${Math.min(y[2],2)}" data-sys="${y[0]}" ${hov(y[0], y[2] ? `${y[2]} breach${y[2]>1?"es":""} — click for Reroute / Damage Control` : "Nominal — click for Reroute Power")}>${y[0].slice(0,4).toUpperCase()}<b>${y[1]}</b></div>`).join("")}</div></div>
+    <div class="stas">${stations().map(x => `<button class="sk ${x.id===s.st?"on":""}" style="--k:${x.k}" data-st="${x.id}" ${hov(x.seat ? "Command · " + x.seat : x.lbl, x.who)}>${glyph(x.g)}${x.seat === "First Officer" ? '<span class="seat">XO</span>' : ""}${(x.id==="tactical"||x.id==="helm")?'<span class="dot"></span>':""}</button>`).join("")}</div>`}
+    ${s.ground && s.view === "status"
+      ? `<div class="tray" style="--k:${C.sky}"><div class="th"><span>Status</span><span>${GSTATE.name}</span></div><div class="gsw">${groundStatus({ vitals: false })}</div></div>`
+      : `<div class="tray" style="--k:${s.ground ? C.or : station.k}"><div class="th">${th}</div><div class="tiles">${tiles}</div>${pop}</div>`}
+    <div class="rdout" data-rd>${s.ground && s.view === "status" ? `<b>Status</b> — hover anything for what it does; GM keys are marked.` : `<b>${station.lbl}</b> — dashed tiles are minor tasks; ▸ opens more choices.`}</div>
+    <div class="ft"></div>`;
+}
+
+// ── Wiring (one delegate per HUD) ──────────────────────────────────────────
+const S2 = { A2: { mode:"status", st:null, sub:null, ground:true }, B2: { mode:"status", sub:null, ground:true }, C2: { st:null, sub:null, ground:true, view:"status" } };
+Object.assign(S, S2);
+const R = { A: () => renderA(), B: () => renderB(), C: () => renderC(),
+  A2: () => renderA(document.getElementById("hudA2"), S.A2), B2: () => renderB(document.getElementById("hudB2"), S.B2), C2: () => renderC(document.getElementById("hudC2"), S.C2) };
+const renderAll = () => Object.values(R).forEach(f => f());
+function groundClick(v) {
+  const [k, a] = v.split(":"), G2 = GSTATE;
+  if (k === "stress") { const i = +a; G2.stress[0] = i < G2.stress[0] ? i : i + 1; }
+  else if (k === "cond") G2.cond = a;
+  else if (k === "aid") G2.cond = "ok";
+  else if (k === "dies") G2.cond = "dead";
+  else if (k === "clear") G2.cond = "ok";
+  else if (k === "st") G2.st[a] = !G2.st[a];
+  else if (k === "inj") G2.inj[+a].t = !G2.inj[+a].t;
+  else if (k === "ff") G2.ff = G2.ff === "ready" ? "burnt" : "ready";
+  else if (k === "thr") G2.threat = Math.max(0, G2.threat + +a);
+  else if (k === "gear") Object.assign(G2.gear[+a], { s: "Ready", bad: false, k: null });
+  renderAll();
+}
+for (const id of Object.keys(R)) {
+  const el = document.getElementById("hud" + id);
+  el.addEventListener("click", ev => {
+    const s = S[id], b = ev.target.closest("button,[data-sys]"); if (!b) return;
+    if (b.dataset.shd != null) { const i = +b.dataset.shd; SHIP.shields[0] = i < SHIP.shields[0] ? i : i + 1; renderAll(); return; }
+    if (b.hasAttribute("data-rsv")) { SHIP.reserve = !SHIP.reserve; renderAll(); return; }
+    if (b.hasAttribute("data-shaken")) { SHIP.shaken = !SHIP.shaken; renderAll(); return; }
+    if (b.dataset.gs) { groundClick(b.dataset.gs); return; }
+    if (b.dataset.cview) { s.view = b.dataset.cview; s.sub = null; R[id](); return; }
+    if (b.dataset.go) { s.sub = b.dataset.go; R[id](); return; }
+    if (b.hasAttribute("data-back")) { if (PARENT(s.sub)) s.sub = PARENT(s.sub); else if (s.sub) s.sub = null; else if (id === "A") s.st = null; R[id](); return; }
+    if (b.dataset.mode) { s.mode = b.dataset.mode; s.sub = null; if (id === "A") s.st = null; }
+    if (b.dataset.st) { s.st = b.dataset.st; s.sub = null; }
+    if (b.dataset.task && SUB[b.dataset.task] && !OFF[b.dataset.task]) s.sub = b.dataset.task;
+    if (b.dataset.sys) { s.sub = "sys:" + b.dataset.sys; SUB[s.sub] = () => [["Reroute Power","reroute",0],["Damage Control","damage",0],["Regen Shields","regen",0],["Scan","sweep",0]]; SUBTIP[s.sub] = "Ops / Eng tasks on this system."; }
+    R[id]();
+  });
+  el.addEventListener("mouseover", ev => {
+    const h = ev.target.closest("[data-rt]"), rd = el.querySelector("[data-rd]"); if (!h || !rd) return;
+    rd.innerHTML = `<b>${h.dataset.rt}</b> — ${h.dataset.rs}`;
+  });
+}
+// Presets
+const PRESETS = {
+  A: [["Top level", {mode:"stations",st:null,sub:null,ground:false}], ["Tactical", {mode:"stations",st:"tactical",sub:null,ground:false}], ["Tactical › Prepare", {mode:"stations",st:"tactical",sub:"prepare",ground:false}], ["Tactical › Fire", {mode:"stations",st:"tactical",sub:"fire",ground:false}], ["Fire › Torpedoes", {mode:"stations",st:"tactical",sub:"wpn:pt",ground:false}], ["Ops › Reroute", {mode:"stations",st:"operations",sub:"reroute-power",ground:false}], ["Sensors › Override › Tactical", {mode:"stations",st:"sensors",sub:"ovr:tactical",ground:false}], ["Systems", {mode:"systems",st:null,sub:null,ground:false}], ["Ground character", {mode:"actions",st:null,sub:null,ground:true}], ["Ground › Attack", {mode:"actions",st:null,sub:"ground-attack",ground:true}], ["Ground › Status", {mode:"status",st:null,sub:null,ground:true}]],
+  B: [["Tactical", {mode:"tactical",sub:null,ground:false}], ["Helm", {mode:"helm",sub:null,ground:false}], ["Command › Direct", {mode:"command",sub:"direct",ground:false}], ["First Officer", {mode:"command-fo",sub:null,ground:false}], ["Medical › Override", {mode:"medical",sub:"override",ground:false}], ["Tactical › Fire", {mode:"tactical",sub:"fire",ground:false}], ["Fire › Torpedoes", {mode:"tactical",sub:"wpn:pt",ground:false}], ["Systems", {mode:"systems",sub:null,ground:false}], ["Ground character", {mode:"actions",sub:null,ground:true}], ["Ground › Status", {mode:"status",sub:null,ground:true}]],
+  C: [["Tactical", {st:"tactical",sub:null,ground:false}], ["Tactical › Targeting", {st:"tactical",sub:"targeting-solution",ground:false}], ["Sensors", {st:"sensors",sub:null,ground:false}], ["Override › Helm", {st:"medical",sub:"ovr:helm",ground:false}], ["Tactical › Fire", {st:"tactical",sub:"fire",ground:false}], ["Fire › Torpedoes", {st:"tactical",sub:"wpn:pt",ground:false}], ["Ground character", {st:null,sub:null,ground:true,view:"actions"}], ["Ground › Status", {st:null,sub:null,ground:true,view:"status"}]],
+};
+for (const box of document.querySelectorAll(".presets")) {
+  const id = box.dataset.for;
+  const fo = document.createElement("button");
+  const foLabel = () => fo.textContent = FIRST_OFFICER ? "First Officer: seated" : "First Officer: empty";
+  fo.style.borderColor = "#cc6666"; fo.dataset.fo = "1"; foLabel();
+  fo.onclick = () => {
+    FIRST_OFFICER = FIRST_OFFICER ? null : "Cmdr. Okonkwo";
+    for (const k of Object.keys(S)) { if (S[k].st === "command-fo") S[k].st = "command"; if (S[k].mode === "command-fo") S[k].mode = "command"; }
+    document.querySelectorAll(".presets [data-fo]").forEach(b => b.textContent = FIRST_OFFICER ? "First Officer: seated" : "First Officer: empty");
+    renderAll();
+  };
+  box.appendChild(fo);
+  for (const [label, st] of PRESETS[id]) {
+    const b = document.createElement("button"); b.textContent = label;
+    b.onclick = () => { Object.assign(S[id], structuredClone(st)); R[id](); };
+    box.appendChild(b);
+  }
+}
+renderAll();
+for (const b of document.querySelectorAll(".gstate button")) b.onclick = () => { setGState(b.dataset.g); renderAll(); };
+
+// Icon gallery
+const all = [...Object.entries(T), ...Object.entries(G).filter(([k]) => !["ground-prepare","ground-assist","ground-direct","ground-task"].includes(k)),
+  ["(weapon) phaser",["Phaser","phaser"]], ["(weapon) torpedo",["Torpedo","torpedo"]], ["(weapon) salvo",["Salvo","salvo"]],
+  ["(tab) stations",["Stations","stations"]], ["(tab) systems",["Systems","systems"]], ["(tab) status",["Status","status"]], ["(readout) shield",["Shields","shield"]], ["(readout) power",["Power","power"]]];
+document.getElementById("gal").innerHTML = all.map(([k, v]) => `<div>${ico(v[1])}${v[0]}<span class="k">${k}</span></div>`).join("");
+document.getElementById("gal2").innerHTML = all.slice(0, 20).map(([k, v]) => `<div>${ico(v[1])}${v[0]}</div>`).join("");
+</script>
+</body>
+</html>

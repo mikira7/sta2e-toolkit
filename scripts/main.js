@@ -30,6 +30,7 @@ registerDestructibleObjects();
 registerDestructibleCombat();
 import { openWarpCalc } from "./warp-calc.js";
 import { AlertHUD } from "./alert-hud.js";
+import { registerConsoleHudHooks } from "./combat/combat-hud-console.js";
 import { CombatHUD, hudCombat, BRIDGE_STATIONS, TASK_PARAMS, checkOpposedTaskForTokens, openWeaponAttackForOfficer, applyScanForWeakness, updateScanForWeaknessCard, applyDefenseModeForOfficer, applyModulateShieldsForOfficer, applyCalibrateWeaponsForOfficer, applyTargetingSolutionForOfficer, consumeTargetingSolutionForOfficer, applyPrepareForOfficer, applyImpulseForOfficer, applyThrustersForOfficer, applyCalibrateSensorsForOfficer, consumeCalibrateSensorsForOfficer, applyLaunchProbeForOfficer, applyDirectForOfficer, lockTractorBeam, applyWarpForOfficer, applyRamForOfficer, handleOfficerTaskResult, showRerouteSystemDialog, showTransportConfigDialog, hasRapidFireTorpedoLauncher, hasCloakingDevice, handleCloakActivateResult, applyCloakDeactivateForOfficer, runImpulseEngageCard, runWarpEngageCard, runWarpFleeCard, promptShipCardDestination, promptWarpFleeStyle, resolveTalentStressActor, applyTalentStressCost, rollDataHasAnyRerollUsed } from "./combat-hud.js";
 import { buildWeaponContext, refreshToolkitSpriteCache } from "./weapon-configs.js";
 import { spawnEngineTrail } from "./engine-trail-vfx.js";
@@ -1065,6 +1066,7 @@ Hooks.once("ready", async () => {
   game.sta2eToolkit.diagnoseVfx     = diagnoseVfx;
   game.sta2eToolkit.alertHud        = alertHud;
   game.sta2eToolkit.combatHud       = combatHud;
+  registerConsoleHudHooks();
 
   // Move the world off retired theme ids (lcars-tng-blue → lcars-fc). Several
   // readers take the stored id raw, so the stored values must change. Not

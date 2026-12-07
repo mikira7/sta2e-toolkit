@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- Served from the Foundry Data folder, so module and system paths resolve as they do in Foundry. -->
+<base href="/">
+<title>Console Combat HUD — browser check</title>
+<link rel="stylesheet" href="modules/sta2e-toolkit/styles/task-card-tng.css">
+<link rel="stylesheet" href="modules/sta2e-toolkit/styles/combat-hud-console.css">
+<style>
+  body { margin: 0; padding: 16px; background: #15171b; color: #ccc; font: 13px system-ui, sans-serif; }
+  h1 { font-size: 16px; margin: 0 0 4px; }
+  p { margin: 0 0 12px; color: #888; }
+  .bar { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+  .bar button { background: #22252b; color: #ddd; border: 1px solid #3a3e46; border-radius: 4px; padding: 3px 8px; cursor: pointer; }
+  .row { display: flex; gap: 18px; flex-wrap: wrap; align-items: flex-start; }
+  .cell { display: flex; flex-direction: column; gap: 6px; }
+  .cell > small { color: #888; }
+  /* The HUD is position: fixed in Foundry; laid out in a row here. */
+  .row .sta2e-chx { position: relative; left: auto !important; top: auto !important; }
+  .panel { padding: 6px 8px; border: 1px dashed #555; color: #aaa; font: 12px system-ui; margin: 4px 0; }
+  #log { margin-top: 14px; font: 12px ui-monospace, monospace; color: #9c9; white-space: pre-wrap; max-height: 160px; overflow: auto; }
+  /* Foundry gives buttons a minimum size; mimic it. */
+  button { min-height: 28px; min-width: 28px; }
+</style>
+</head>
+<body>
+<h1>Console Combat HUD</h1>
+<p>Renders scripts/combat/combat-hud-console.js against a stubbed CombatHUD and Foundry globals. Keys log the call they make below. Serve the Foundry Data folder and open /modules/sta2e-toolkit/tests/combat-hud-console-browser.html.</p>
+<div class="bar">
+  <button data-theme="lcars-tng">TNG</button><button data-theme="lcars-fc">First Contact</button>
+  <button data-fo="1">First Officer seated</button><button data-fo="0">First Officer empty</button>
+  <button data-rsv="1">Reserve Power</button><button data-rsv="0">No Reserve Power</button>
+  <button data-ts="1">Targeting Solution on</button><button data-ts="0">off</button>
+  <button data-npc="0">Players</button><button data-npc="1">NPCs</button>
+  <button data-wcb="1">Warp core breach</button><button data-wcb="0">no breach</button>
+</div>
+<div class="row" id="row"></div>
+<div id="log"></div>
+
+<script type="module">
+const log = (...a) => { const el = document.getElementById("log"); el.textContent = a.join(" ") + "\n" + el.textContent; };
+
+// ── Foundry stubs ────────────────────────────────────────────────────────────
+const settings = {
+  "sta2e-toolkit.hudTheme": "lcars-tng",
+  "sta2e-toolkit.combatHudStyle": "console",
+  "sta2e-toolkit.stressMode": "countdown",
+  "sta2e-toolkit.initiativeEnabled": false,
+};
+const actors = new Map();
+const mkActor = (id, name, extra = {}) => {
+  const a = { id, name, type: "character", items: [], statuses: new Set(), flags: {},
+    getFlag(scope, key) { return this.flags[key]; }, ...extra };
+  a.items.get = id => a.items.find(i => i.id === id);
+  actors.set(id, a);
+  return a;
+};
+const SYS = "systems/sta/assets/compendia/icons/";
+const ship = mkActor("ship", "USS Hathaway", { type: "starship",
+  isOwner: true,
+  system: { designation: "NCC-2593", shields: { value: 9, max: 12 }, reservepower: true, shaken: false, scale: 4,
+    departments: { engineering: 4 },
+    systems: { communications: { value: 9, breaches: 0 }, computers: { value: 10, breaches: 1 }, engines: { value: 10, breaches: 2 },
+      sensors: { value: 9, breaches: 0 }, structure: { value: 9, breaches: 0 }, weapons: { value: 10, breaches: 0 } } },
+  async update(d) { log("actor update " + JSON.stringify(d)); for (const [k, v] of Object.entries(d)) { const path = k.split("."); let o = this; while (path.length > 1) o = o[path.shift()]; o[path[0]] = v; } } });
+ship.items.push(
+  { id: "w1", type: "starshipweapon2e", name: "Phaser Banks", img: SYS + "starshipweapons-core/weapon-phaser-bank.svg", system: { range: "close" } },
+  { id: "w2", type: "starshipweapon2e", name: "Phaser Arrays", img: SYS + "starshipweapons-core/weapon-phaser-array.svg", system: { range: "medium" }, array: true },
+  { id: "w3", type: "starshipweapon2e", name: "Photon Torpedoes", img: SYS + "starshipweapons-core/weapon-photon-torpedo.svg", system: { range: "long" }, salvo: true },
+  { id: "c1", type: "talent", name: "Cloaking Device" },
+);
+const officers = [["cap","Captain Elena Ruiz"],["xo","Commander Adaeze Okonkwo"],["hlm","Lt. T'Vesh"],["nav","Ensign Okafor"],["com","Lt. Haas"],["ops","Lt. Cmdr. Vel"],["tac","Lt. Brandt"],["sci","Lt. Ishida"],["med","Dr. Amari"]];
+for (const [id, name] of officers) mkActor(id, name);
+ship.flags.crewManifest = { command: ["cap", "xo"], helm: ["hlm"], navigator: ["nav"], comms: ["com"], operations: ["ops"], tactical: ["tac"], sensors: ["sci"], medical: ["med"] };
+
+const brandt = mkActor("pc", "Lt. Brandt", { system: { rank: "Lieutenant", stress: { value: 7, max: 11 } } });
+brandt.items.push(
+  { id: "g1", type: "characterweapon2e", name: "Phaser Type-2", img: SYS + "weapons-core/phaser-type-2.webp", system: { range: "ranged", qualities: { stun: true, deadly: true } }, flags: {} },
+  { id: "g2", type: "characterweapon2e", name: "Unarmed Strike", img: SYS + "weapons-core/unarmed-strike.webp", system: { range: "melee", qualities: { stun: true } }, flags: {} },
+  { id: "g3", type: "characterweapon2e", name: "Pulse Grenade", img: SYS + "weapons-core/pulse-grenade.webp", system: { range: "ranged", qualities: {} }, flags: { "sta2e-toolkit": { grenadeCount: 0 } } },
+);
+for (const w of brandt.items) w.getFlag = (s, k) => w.flags?.[s]?.[k];
+
+globalThis.game = {
+  settings: { get: (m, k) => settings[`${m}.${k}`], set: async () => {} },
+  user: { isGM: true, targets: new Set([{ name: "IKS Gr'oth" }]), character: null },
+  actors: { get: id => actors.get(id) },
+  combat: { started: true, round: 3, combatants: [] },
+  sta2eToolkit: {},
+};
+globalThis.Hooks = { on() {}, once() {}, call() {}, callAll() {} };
+globalThis.ui = { notifications: { warn: log, info: log, error: log } };
+// Some modules the console imports transitively subclass Foundry apps at load.
+class Stub { constructor() {} static get DEFAULT_OPTIONS() { return {}; } }
+const mixin = B => class extends (B ?? Stub) {};
+globalThis.foundry = {
+  applications: {
+    api: { DialogV2: Object.assign(class extends Stub {}, { confirm: async () => true, wait: async () => null }),
+      ApplicationV2: Stub, HandlebarsApplicationMixin: mixin, DocumentSheetV2: Stub },
+    sheets: {}, apps: {}, ux: {}, handlebars: {},
+  },
+  utils: { deepClone: o => structuredClone(o), mergeObject: (a, b) => Object.assign(a, b), randomID: () => Math.random().toString(36).slice(2) },
+  data: { fields: {} }, abstract: { TypeDataModel: Stub, DataModel: Stub }, canvas: {}, documents: {}, appv1: { api: {} },
+};
+globalThis.PIXI = new Proxy({}, { get: () => Stub });
+globalThis.CONFIG = {};
+globalThis.canvas = {};
+
+const { renderConsoleHud } = await import("/modules/sta2e-toolkit/scripts/combat/combat-hud-console.js");
+
+// ── A stand-in CombatHUD: the console only calls these ───────────────────────
+const panel = t => Object.assign(document.createElement("div"), { className: "panel", textContent: `[classic ${t} panel]` });
+const state = { ts: null, rsv: true, npc: false, wcb: false };
+class FakeHUD {
+  static isActionAvailable(a, actor) { return !(a.isReserveOnly && false); }
+  static isNpcShip() { return state.npc; }
+  static shipUsesReservePower() { return true; }
+  static hasReservePower(a) { return !!a.system?.reservepower; }
+  static hasSpendableReservePower(a) { return !!a.system?.reservepower; }
+  static getShieldsLowered() { return false; }
+  static getWarpBreachState() { return state.wcb; }
+  static getPatchedBreaches() { return { computers: 1 }; }
+  static getReroutedPower(a, k) { return k === "weapons"; }
+  static getPowerStrainRange(a, k) { return k === "engines" ? 1 : 0; }
+  static getShipStatus() { return "active"; }
+  static getCrewQuality() { return "proficient"; }
+  static async grantReservePower(a) { await a.update({ "system.reservepower": true }); }
+  static async clearReservePower(a) { await a.update({ "system.reservepower": false }); }
+  static async setReroutedPower(a, k, v) { log("setReroutedPower " + k + " " + v); }
+  static async clearPowerStrain(a, k) { log("clearPowerStrain " + k); }
+  static async _openRepairDialog() { log("open repair dialog"); }
+  static async setCrewQuality(a, q) { log("setCrewQuality " + q); }
+  static async rollBreachCheck() { log("rollBreachCheck"); }
+  static async postReactorTask(a, t, k) { log("postReactorTask " + k); }
+  static hasTargetingSolution() { return !!state.ts; }
+  static getTargetingSolution() { return state.ts; }
+  static hasCalibrateWeapons() { return true; }
+  static hasCalibratesensors() { return false; }
+  static systemLabel(s) { return s[0].toUpperCase() + s.slice(1); }
+  static isGroundNpcActor() { return state.npc; }
+  static getNpcPersonalThreat() { return 0; }
+  static _shipAreaSpreadModeInfo(w) { return { needsMode: !!(w.array || w.salvo) }; }
+  constructor(token, cx) {
+    this._token = token; this._pinned = false; this._pendingWeapon = null; this._cx = cx ? { tokenId: token.id, salvo: "area", stun: true, scroll: {}, ...cx } : null;
+    this._el = document.createElement("div");
+    // As CombatHUD#_build leaves it: the classic inline root style.
+    this._el.style.cssText = "position:fixed;display:flex;width:290px;border:1px solid #444;border-left:4px solid #f90;border-radius:2px;font-family:Signika,sans-serif;overflow:hidden";
+  }
+  _refresh() { renderConsoleHud(this); }
+  forceClose() { log("forceClose"); }
+  async _hudAddBreach(a, k) { log("_hudAddBreach " + k); }
+  async _hudRemoveBreach(a, k) { log("_hudRemoveBreach " + k); return true; }
+  async _hudSetShipStatus(a, k) { log("_hudSetShipStatus " + k); }
+  async _hudClearHullDecals() { log("_hudClearHullDecals"); return true; }
+  _hudHasHullDecals() { return true; }
+  _buildHitMiss() { return panel("hit/miss"); }
+  _buildShields() { return panel("shields"); }
+  _buildSystemsStatus() { return panel("systems"); }
+  _buildCrewQualityRow() { return panel("crew quality"); }
+  _buildBreachPanel() { return panel("breach"); }
+  _buildStatus() { return panel("status"); }
+  _buildTransporterSection() { return panel("transporter"); }
+  _buildNpcToggle() { return { click: () => log("toggle NPC") }; }
+  _buildCrewManifestBtn() { return { click: () => log("open manifest") }; }
+  _weaponDamageBreakdown(w) { return { total: { w1: 6, w2: 5, w3: 5, g1: 3, g2: 1, g3: 4 }[w.id] ?? 0 }; }
+  _weaponQualityString(w) { return w.type === "characterweapon2e" ? "Stun, Deadly" : "Versatile 2"; }
+  async _handleQuickAction(a, st) { log(`_handleQuickAction ${a.key} station=${st?.id ?? "-"} acting=${a.actingActorId ?? "-"}`); }
+  async _handleCloakToggle() { log("cloak toggle"); }
+  triggerRingWeapon(t, id) { log(`triggerRingWeapon ${id}`); }
+  async triggerHudHitMiss(t, id, hit, o) { log(`triggerHudHitMiss ${id} ${hit ? "HIT" : "MISS"} ${JSON.stringify(o)}`); }
+}
+const mkToken = actor => ({ id: "t-" + actor.id, name: actor.name, actor,
+  document: { flags: {}, getFlag(s, k) { return this.flags[k]; }, async update(d) { log("token update " + JSON.stringify(d)); } } });
+
+const views = [
+  ["Ship · stations", ship, { mode: "stations" }],
+  ["Ship · Tactical", ship, { mode: "stations", st: "tactical" }],
+  ["Ship · First Officer", ship, { mode: "stations", st: "command-fo" }],
+  ["Ship · Fire", ship, { mode: "stations", st: "tactical", sub: "fire" }],
+  ["Ship · Fire › Torpedoes", ship, { mode: "stations", st: "tactical", sub: "wpn:w3" }],
+  ["Ship · Systems", ship, { mode: "systems" }],
+  ["Ground · Actions", brandt, { mode: "actions" }],
+  ["Ground · Attack", brandt, { mode: "actions", sub: "ground-attack" }],
+  ["Ground · Phaser", brandt, { mode: "actions", sub: "wpn:g1" }],
+];
+function draw() {
+  const row = document.getElementById("row");
+  row.innerHTML = "";
+  for (const [label, actor, cx] of views) {
+    const cell = document.createElement("div");
+    cell.className = "cell";
+    cell.innerHTML = `<small>${label}</small>`;
+    const hud = new FakeHUD(mkToken(actor), cx);
+    cell.appendChild(hud._el);
+    row.appendChild(cell);
+    try { hud._refresh(); } catch (e) { log("ERROR " + label + ": " + e.stack); }
+  }
+}
+document.querySelector(".bar").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.theme) settings["sta2e-toolkit.hudTheme"] = b.dataset.theme;
+  if (b.dataset.fo) ship.flags.crewManifest.command = b.dataset.fo === "1" ? ["cap", "xo"] : ["cap", null];
+  if (b.dataset.rsv) ship.system.reservepower = b.dataset.rsv === "1";
+  if (b.dataset.wcb) state.wcb = b.dataset.wcb === "1";
+  if (b.dataset.npc) state.npc = b.dataset.npc === "1";
+  if (b.dataset.ts) state.ts = b.dataset.ts === "1" ? { benefit: "system", system: "weapons" } : null;
+  draw();
+});
+draw();
+window.__draw = draw;
+</script>
+</body>
+</html>

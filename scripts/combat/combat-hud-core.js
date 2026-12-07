@@ -150,6 +150,7 @@ import {
   markMajorWasAttack as _markMajorWasAttack,
 } from "./initiative-order.js";
 import { resolveActingOfficer, resolveActingOfficerIndex } from "./acting-officer.js";
+import { consoleHudApplies, renderConsoleHud } from "./combat-hud-console.js";
 import { playPersonalShieldHits, activePersonalShield, burnOutPersonalShield } from "../personal-shield-vfx.js";
 import { isGearDamaged, assertWeaponUsable, gearDamageWords, isPulseGrenade, grenadeCount } from "../gear-damage.js";
 import { useGrenade, offerGrenadeMisfire } from "../gear-damage-ui.js";
@@ -2059,6 +2060,39 @@ export class CombatHUD {
 
     const el = document.createElement("div");
     el.id = HUD_ID;
+    document.body.appendChild(el);
+    this._el = el;
+    this._applyClassicRootStyle();
+
+    const saved = this._loadPos();
+    el.style.left = `${saved.x}px`;
+    el.style.top  = `${saved.y}px`;
+
+    // Now measurable — pull a stale/off-screen saved position back into view.
+    this._clampIntoView();
+
+    this._refresh();
+    this._makeDraggable();
+
+    this._stopResizeFix?.();
+    this._stopResizeFix = onViewportResize(
+      () => this._el,
+      (pos) => this._savePos(pos.x, pos.y),
+    );
+  }
+
+  /**
+   * The classic HUD's root look. Kept apart from _build because the console
+   * (combat-hud-console.js) restyles the same root, so switching back — a
+   * theme change, the roster view — has to put it back. Position and display
+   * survive the swap.
+   */
+  _applyClassicRootStyle() {
+    const el = this._el;
+    if (!el) return;
+    const { left, top, display } = el.style;
+    el.className = "";
+    delete el.dataset.theme;
     el.style.cssText = `
       position: fixed;
       z-index: 9999;
@@ -2075,29 +2109,21 @@ export class CombatHUD {
       user-select: none;
       overflow: hidden;
     `;
-
-    const saved = this._loadPos();
-    el.style.left = `${saved.x}px`;
-    el.style.top  = `${saved.y}px`;
-
-    document.body.appendChild(el);
-    this._el = el;
-
-    // Now measurable — pull a stale/off-screen saved position back into view.
-    this._clampIntoView();
-
-    this._refresh();
-    this._makeDraggable();
-
-    this._stopResizeFix?.();
-    this._stopResizeFix = onViewportResize(
-      () => this._el,
-      (pos) => this._savePos(pos.x, pos.y),
-    );
+    if (left)    el.style.left    = left;
+    if (top)     el.style.top     = top;
+    if (display) el.style.display = display;
   }
 
   _refresh() {
     if (!this._el) return;
+    // The console look (TNG / First Contact) draws the whole HUD itself; the
+    // roster and every other theme keep the classic sections below.
+    if (this._token && consoleHudApplies()) {
+      renderConsoleHud(this);
+      this._makeDraggable();
+      return;
+    }
+    if (this._el.classList.contains("sta2e-chx")) this._applyClassicRootStyle();
     if (!this._token) {
       if (hudCombat()) this._buildRoster();
       return;
@@ -10774,8 +10800,7 @@ export class CombatHUD {
         addBtn.title         = `Add breach to ${label}`;
         addBtn.addEventListener("click", async (e) => {
           e.stopPropagation();
-          const { totalBreaches } = await CombatHUD.applyBreach(actor, key, this._token);
-          await CombatHUD._resolveAttackOutcome(actor, this._token, totalBreaches);
+          await this._hudAddBreach(actor, key);
           this._refresh();
         });
 
@@ -10786,23 +10811,7 @@ export class CombatHUD {
         rmBtn.disabled      = breaches === 0;
         rmBtn.addEventListener("click", async (e) => {
           e.stopPropagation();
-          const cur = actor.system?.systems?.[key]?.breaches ?? 0;
-          if (cur > 0) {
-            await actor.update({ [`system.systems.${key}.breaches`]: cur - 1 });
-            // Rebuild FX from scratch to match new total breach count
-            const totalAfter = Object.entries(actor.system?.systems ?? {})
-              .reduce((sum, [k, s]) => sum + (k === key ? cur - 1 : (s.breaches ?? 0)), 0);
-            CombatHUD._clearBreachTokenFX(actor);
-            for (let i = 1; i <= totalAfter; i++) CombatHUD._applyBreachTokenFX(actor, i);
-            // Delete injury item if this was the last breach on this system
-            const repairedKeys = (cur - 1 === 0) ? [key] : [];
-            // Clear patch flag when breach count reaches 0 — fully repaired
-            if (cur - 1 === 0) {
-              await CombatHUD.unpatchSystem(actor, key);
-            }
-            await CombatHUD._afterRepair(actor, repairedKeys);
-            this._refresh();
-          }
+          if (await this._hudRemoveBreach(actor, key)) this._refresh();
         });
 
         const btnWrap = document.createElement("span");
@@ -10917,21 +10926,7 @@ export class CombatHUD {
         btn.title       = `Set ship status to ${s.label}`;
         btn.addEventListener("click", async (e) => {
           e.stopPropagation();
-          if (s.key === "destroyed") {
-            const vaporize = CombatHUD._isEnginesDestroyed(actor) || CombatHUD.getWarpBreachState(actor);
-            const autoStarted = CombatHUD._startAutoShipDestructionIfEnabled(actor, this._token, {
-              vaporize,
-              reason: `${actor.name} destroyed at GM discretion.`,
-            });
-            if (!autoStarted) {
-              await CombatHUD.setShipStatus(actor, s.key);
-              if (CombatHUD.isNpcShip(actor)) {
-                await CombatHUD.fireDestructionEffect(this._token);
-              }
-            }
-          } else {
-            await CombatHUD.setShipStatus(actor, s.key);
-          }
+          await this._hudSetShipStatus(actor, s.key);
           this._refresh();
         });
         statusRow.appendChild(btn);
@@ -10973,24 +10968,73 @@ export class CombatHUD {
         clearDecalsBtn.title       = "Remove scorch decals from this ship model";
         clearDecalsBtn.addEventListener("click", async (e) => {
           e.stopPropagation();
-          const confirm = await foundry.applications.api.DialogV2.wait({
-            window: { title: "Clear Hull Decals?" },
-            content: `<p>Remove all hull scorch decals from <strong>${actor.name}</strong>?</p>`,
-            buttons: [
-              { action: "clear",  label: "Clear Decals", icon: "fas fa-eraser", default: true },
-              { action: "cancel", label: "Cancel",       icon: "fas fa-times" },
-            ],
-          });
-          if (confirm !== "clear") return;
-          await clearHullDecals(this._token ?? actor);
-          ui.notifications.info(`STA2e Toolkit: Hull decals cleared from ${actor.name}.`);
-          this._refresh();
+          if (await this._hudClearHullDecals(actor)) this._refresh();
         });
         section.appendChild(clearDecalsBtn);
       }
     }
 
     return section;
+  }
+
+  // ── Systems actions shared by the classic panel and the console HUD ────────
+
+  /** GM: add one breach to a system and resolve what it does to the ship. */
+  async _hudAddBreach(actor, key) {
+    const { totalBreaches } = await CombatHUD.applyBreach(actor, key, this._token);
+    await CombatHUD._resolveAttackOutcome(actor, this._token, totalBreaches);
+  }
+
+  /** GM: remove one breach from a system. Returns false when it had none. */
+  async _hudRemoveBreach(actor, key) {
+    const cur = actor.system?.systems?.[key]?.breaches ?? 0;
+    if (cur <= 0) return false;
+    await actor.update({ [`system.systems.${key}.breaches`]: cur - 1 });
+    // Rebuild FX from scratch to match new total breach count
+    const totalAfter = Object.entries(actor.system?.systems ?? {})
+      .reduce((sum, [k, s]) => sum + (k === key ? cur - 1 : (s.breaches ?? 0)), 0);
+    CombatHUD._clearBreachTokenFX(actor);
+    for (let i = 1; i <= totalAfter; i++) CombatHUD._applyBreachTokenFX(actor, i);
+    // Delete injury item if this was the last breach on this system, and clear
+    // the patch flag once the count reaches 0 — fully repaired
+    const repairedKeys = (cur - 1 === 0) ? [key] : [];
+    if (cur - 1 === 0) await CombatHUD.unpatchSystem(actor, key);
+    await CombatHUD._afterRepair(actor, repairedKeys);
+    return true;
+  }
+
+  /** GM: set Active / Disabled / Destroyed, running destruction for Destroyed. */
+  async _hudSetShipStatus(actor, key) {
+    if (key !== "destroyed") return CombatHUD.setShipStatus(actor, key);
+    const vaporize = CombatHUD._isEnginesDestroyed(actor) || CombatHUD.getWarpBreachState(actor);
+    const autoStarted = CombatHUD._startAutoShipDestructionIfEnabled(actor, this._token, {
+      vaporize,
+      reason: `${actor.name} destroyed at GM discretion.`,
+    });
+    if (autoStarted) return;
+    await CombatHUD.setShipStatus(actor, key);
+    if (CombatHUD.isNpcShip(actor)) await CombatHUD.fireDestructionEffect(this._token);
+  }
+
+  /** GM: confirm, then clear the hull scorch decals. Returns true if cleared. */
+  async _hudClearHullDecals(actor) {
+    const confirm = await foundry.applications.api.DialogV2.wait({
+      window: { title: "Clear Hull Decals?" },
+      content: `<p>Remove all hull scorch decals from <strong>${actor.name}</strong>?</p>`,
+      buttons: [
+        { action: "clear",  label: "Clear Decals", icon: "fas fa-eraser", default: true },
+        { action: "cancel", label: "Cancel",       icon: "fas fa-times" },
+      ],
+    });
+    if (confirm !== "clear") return false;
+    await clearHullDecals(this._token ?? actor);
+    ui.notifications.info(`STA2e Toolkit: Hull decals cleared from ${actor.name}.`);
+    return true;
+  }
+
+  /** True when this ship's token carries hull scorch decals. */
+  _hudHasHullDecals(actor) {
+    return hasHullDecals(this._token ?? actor);
   }
 
   static async _clearHullDecalsForDestruction(token) {

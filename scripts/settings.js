@@ -1430,6 +1430,27 @@ export function registerSettings() {
     default: "classic",
   });
 
+  // The console Combat HUD (scripts/combat/combat-hud-console.js) is drawn under
+  // the Bracket Console themes (TNG, First Contact); other themes keep the
+  // classic HUD until they get a console of their own. Per user, since it is a
+  // matter of taste and screen space.
+  game.settings.register("sta2e-toolkit", "combatHudStyle", {
+    name:    "Combat HUD Style",
+    hint:    "Console draws the Combat HUD in the campaign theme's LCARS frame, with tasks grouped by station and a fixed size. Classic is the original long panel. The console is available under the TNG and First Contact themes; other themes always use Classic.",
+    scope:   "client",
+    config:  true,
+    type:    String,
+    choices: {
+      console: "Console",
+      classic: "Classic",
+    },
+    default: "console",
+    onChange: () => {
+      const hud = game.sta2eToolkit?.combatHud;
+      if (hud?._el && hud._el.style.display !== "none") hud._refresh?.();
+    },
+  });
+
   // ── Task card resolution permissions ─────────────────────────────────────
   // Enforced per-client in the renderChatMessageHTML hook in
   // combat/combat-hud-core.js. Like `playersCanSetAlert`, this is a UI filter
