@@ -72,8 +72,11 @@ import { registerTraitItemSheetFields } from "./trait-item-sheet.js";
 import { getCrewManifest, STATION_SLOTS, getAssignedShips, setAssignedShips, normalizeAssignedShips, readOfficerStats, openCrewManifest, findOfficerStation, stationLabel, SHIP_CREW_ACTION, applyShipCrewRequest } from "./crew-manifest.js";
 import { registerShipCrewTab } from "./ship-crew-tab.js";
 import { registerSquadInitiative } from "./squad-initiative.js";
-import { registerTosSheetTheme, refreshTosSheets, sheetSkinOf } from "./tos-sheet-theme.js";
-import { getLcTokens, getActiveLcThemeKey, migrateRetiredThemes, withBaseLcTheme } from "./lcars-theme.js";
+import { registerSquadTasks } from "./squad-tasks.js";
+import { registerSquadHover } from "./squad-hover.js";
+import { squadIdOf } from "./squad.js";
+import { registerTosSheetTheme, refreshTosSheets, sheetSkinOf, LCARS_SHEET_SKINS } from "./tos-sheet-theme.js";
+import { getLcTokens, getActiveLcThemeKey, migrateRetiredThemes, withBaseLcTheme, withLcTheme } from "./lcars-theme.js";
 import { lcarsChatCard } from "./chat-card-frame.js";
 import { registerElevationRuler } from "./elevation-ruler.js";
 import { applyWildcardName } from "./wildcard-namer.js";
@@ -3180,11 +3183,15 @@ Hooks.on("updateCombat", async (combat, changes) => {
   if (game.user.isGM && ("turn" in changes || "round" in changes)) {
     const currentTokenId = combat.combatant?.tokenId ?? null;
     if (!currentTokenId) return;
+    // A squad's guard ends on the squad's turn, whichever member holds its place.
+    const currentSquadId = squadIdOf(combat.combatant?.token)
+      ?? combat.combatant?.getFlag?.("sta2e-toolkit", "squadId") ?? null;
     for (const placeable of (canvas.tokens?.placeables ?? [])) {
       const td = placeable.document;
       for (const key of ["guardActive", "closeProtection"]) {
         const flagged = td?.getFlag("sta2e-toolkit", key);
-        if (flagged?.expiresForTokenId === currentTokenId) {
+        if (flagged?.expiresForTokenId === currentTokenId
+          || (currentSquadId && flagged?.expiresForSquadId === currentSquadId)) {
           try { await td.unsetFlag("sta2e-toolkit", key); } catch(e) {
             console.warn(`STA2e Toolkit | Could not clear ${key} flag:`, e);
           }
@@ -3672,8 +3679,33 @@ function _applySheetThemeNow() {
   refreshTosSheets();
   const STYLE_ID = "sta2e-sheet-theme";
   document.getElementById(STYLE_ID)?.remove();
-  if (!game.settings.get("sta2e-toolkit", "themeCharacterSheet")) return;
 
+  // A sheet wearing an overlay is skipped by every rule; so is one whose actor
+  // picked its own palette (sta v2.8.0+, tagged by the renderActorSheetV2 hook
+  // below), since these !important rules would otherwise fight either.
+  const OVERLAYS = ":not(.sta2e-tos-sheet):not(.sta2e-tmp-sheet):not(.sta2e-ent-sheet):not(.sta2e-kli-sheet):not(.sta2e-rom-sheet)";
+  const ROOTS = /\.(character-sheet|starship-sheet|extended-tasks)\b/g;
+  const parts = [];
+  // The campaign theme, for every sheet not wearing an LCARS skin of its own.
+  if (game.settings.get("sta2e-toolkit", "themeCharacterSheet")) {
+    parts.push(_sheetThemeCss()
+      .replace(ROOTS, `.$1:not(.sta2e-own-palette *):not([data-sta2e-lcars])${OVERLAYS}`));
+  }
+  // An LCARS skin picked in the palette dialog wins over the theme, the switch
+  // and the palette, as the era overlays do.
+  for (const key of LCARS_SHEET_SKINS) {
+    parts.push(withLcTheme(key, _sheetThemeCss)
+      .replace(ROOTS, `.$1[data-sta2e-lcars="${key}"]`));
+  }
+  const el = document.createElement("style");
+  el.id          = STYLE_ID;
+  el.textContent = parts.join("\n");
+  document.head.appendChild(el);
+}
+
+/** The sheet recolour for the theme in scope, written against `.character-sheet`,
+ *  `.starship-sheet` and `.extended-tasks`; the caller scopes the roots. */
+function _sheetThemeCss() {
   const LC  = getLcTokens();
   const P   = _sheetThemePalette(LC);
   const css = `
@@ -3804,18 +3836,7 @@ function _applySheetThemeNow() {
   // and .extended-tasks (extended task actors) so they share the same theme.
   const shipCss         = css.replace(/\.character-sheet/g, ".starship-sheet");
   const extendedTaskCss = css.replace(/\.character-sheet/g, ".extended-tasks");
-
-  const el = document.createElement("style");
-  el.id          = STYLE_ID;
-  // An actor given its own palette in the system's colour picker (sta v2.8.0+)
-  // keeps it: every rule skips a sheet tagged by the renderActorSheetV2 hook below.
-  // So does a sheet wearing the TOS, TMP, ENT, Klingon or Romulan overlay
-  // (styles/tos-sheet.css, tmp-sheet.css, ent-sheet.css, klingon-sheet.css,
-  // romulan-sheet.css),
-  // which these !important rules would otherwise fight.
-  el.textContent = (css + "\n" + shipCss + "\n" + extendedTaskCss)
-    .replace(/\.(character-sheet|starship-sheet|extended-tasks)\b/g, ".$1:not(.sta2e-own-palette *):not(.sta2e-tos-sheet):not(.sta2e-tmp-sheet):not(.sta2e-ent-sheet):not(.sta2e-kli-sheet):not(.sta2e-rom-sheet)");
-  document.head.appendChild(el);
+  return css + "\n" + shipCss + "\n" + extendedTaskCss;
 }
 
 /** Tags a sheet whose actor picked its own palette, or the System sheet skin in
@@ -5112,6 +5133,10 @@ Hooks.on("renderSTAStarshipSheet2e",  _addShipToolkitSettingsButton);
 registerShipCrewTab();
 // Squads take one place in the combat tracker (squad-initiative.js).
 registerSquadInitiative();
+// Tasks a squad takes together keep their state on every member (squad-tasks.js).
+registerSquadTasks();
+// Hovering a squad member outlines the rest of its squad (squad-hover.js).
+registerSquadHover();
 Hooks.on("renderSTASmallCraftSheet2e", _addShipToolkitSettingsButton);
 // TOS sheet overlay — tags the 2e sheets' template roots (styles/tos-sheet.css).
 registerTosSheetTheme();

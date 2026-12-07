@@ -732,6 +732,24 @@ export function registerSettings() {
     onChange: () => game.sta2eToolkit?.combatHud?._refresh?.(),
   });
 
+  // Hovering a squad member outlines the rest of its squad (squad-hover.js).
+  game.settings.register("sta2e-toolkit", "squadHoverHighlight", {
+    name:    "Highlight Squad on Hover",
+    hint:    "Hovering a token that is in a squad also outlines every other member of that squad, in the colour below, so you can see who belongs together.",
+    scope:   "client",
+    config:  true,
+    type:    Boolean,
+    default: true,
+  });
+  game.settings.register("sta2e-toolkit", "squadHoverColor", {
+    name:    "Squad Hover Colour",
+    hint:    "Outline colour for the other members of a hovered squad. Pick one that differs from the disposition colours (red, cyan, yellow, purple) so it reads as 'same squad'.",
+    scope:   "client",
+    config:  true,
+    type:    new foundry.data.fields.ColorField({ nullable: false, initial: "#7cff4a" }),
+    default: "#7cff4a",
+  });
+
   // Internal — ship assignment presets  { presetName: [shipActorId, ...] }
   game.settings.register("sta2e-toolkit", "shipPresets", {
     name:    "Ship Assignment Presets",

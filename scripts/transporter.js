@@ -36,7 +36,7 @@ import {
   setBufferGroups,
   wireBufferButtons,
 } from "./spawn-buffer.js";
-import { buildQueueHTML, renderQueue, wireQueue } from "./spawn-queue.js";
+import { buildQueueHTML, renderQueue, wireQueue, applySpawnPresets, entrySquadId } from "./spawn-queue.js";
 
 const MODULE = "sta2e-toolkit";
 const TAB_ID = "transporter";
@@ -550,10 +550,10 @@ export async function playTransporterFx(tokenDoc, type = "tngFed", phase = "out"
  * from the prototype means a mounted or large actor no longer lands half a cell
  * off the pattern the GM saw.
  */
-function _beamItem({ actor, displayName, isWildcard, wildcardPath, resolvedImg, appearance = null }) {
+function _beamItem({ actor, displayName, isWildcard, wildcardPath, resolvedImg, appearance = null, squadId = null }) {
   const { halfW, halfH } = protoHalfSize(actor);
   return {
-    actor, displayName, isWildcard, wildcardPath, resolvedImg, appearance,
+    actor, displayName, isWildcard, wildcardPath, resolvedImg, appearance, squadId,
     halfW, halfH,
     radius: Math.max(Math.max(halfW, halfH) * 0.9, 25),
   };
@@ -604,6 +604,8 @@ async function _materializeItems(items, centres, effectType, effects, { snap = f
       const newTokenData = await buildSpawnTokenData(item.actor, {
         name: item.displayName, x, y, alpha: 0, appearance: item.appearance,
       });
+      // A queue row preset as a squad beams its copies in as one squad.
+      applySpawnPresets(newTokenData, { squadId: item.squadId });
 
       // A restored pattern comes back wearing the image it left with, rather
       // than a fresh wildcard roll — the same person rematerialises.
@@ -678,8 +680,10 @@ async function _beamInQueue(selectedTokens, transporterType, spacing, effects, p
   const items = [];
   for (const td of selectedTokens) {
     const count = td.isLinked ? 1 : td.quantity;
+    const squadId = entrySquadId(td, count);
     for (let i = 0; i < count; i++) {
       items.push(_beamItem({
+        squadId,
         actor:        td.actor,
         displayName:  count > 1 ? `${td.name} ${i + 1}` : td.name,
         isWildcard:   td.isWildcard,

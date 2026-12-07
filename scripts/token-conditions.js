@@ -118,7 +118,14 @@ export function getDefenseMode(token) {
 export async function setDefenseMode(token, mode) {
   const d = doc(token);
   await d.setFlag(MODULE, "defenseMode", mode);
-  const combatantId = game.combat?.getCombatantByToken(d.id)?.id ?? null;
+  // A squad member with no combatant of its own takes its squad's one place in
+  // the tracker (squad-initiative.js), so the mode still ends on the squad's turn.
+  const squadId = d.getFlag?.(MODULE, "squad") ?? null;
+  const combatantId = game.combat?.getCombatantByToken(d.id)?.id
+    ?? (squadId ? game.combat?.combatants?.find(c =>
+          c.getFlag?.(MODULE, "squadId") === squadId
+          || c.token?.getFlag?.(MODULE, "squad") === squadId)?.id : null)
+    ?? null;
   await d.setFlag(MODULE, "defenseModeSetBy", combatantId);
 }
 

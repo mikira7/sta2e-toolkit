@@ -90,4 +90,64 @@ assert.deepEqual(volleySchedule(0), { delays: [], leaderAt: 0 }, 'no members: th
   assert.equal(squadFollowPlan({ x: 0, y: 0 }, { x: 1, y: 1 }, [{ id: 'B', center: { x: NaN, y: 0 } }]).length, 0, 'a member with no position is skipped');
 }
 
+// ── Shared task state ──────────────────────────────────────────────────────
+{
+  const { squadSharedSync, touchedFlagKeys, SQUAD_UNSET, SQUAD_SHARED_FLAGS } = await import('../scripts/squad-data.js');
+  assert.deepEqual(touchedFlagKeys({ calibrateWeapons: true, '-=targetingSolution': null }), ['calibrateWeapons', 'targetingSolution']);
+  assert.deepEqual(touchedFlagKeys(null), []);
+  for (const k of ['targetingSolution', 'calibrateWeapons', 'calibrateSensors', 'weaponsArmed', 'defenseMode', 'defenseModeSetBy', 'reroutedPower_weapons'])
+    assert.ok(SQUAD_SHARED_FLAGS.includes(k), `${k} is shared`);
+
+  // Set on the source: copied to a member that lacks it.
+  assert.deepEqual(squadSharedSync(['calibrateWeapons'], { calibrateWeapons: true }, {}), { calibrateWeapons: true });
+  // Spent on the source (flag gone or false): cleared everywhere.
+  assert.deepEqual(squadSharedSync(['calibrateWeapons'], {}, { calibrateWeapons: true }), { calibrateWeapons: SQUAD_UNSET });
+  assert.deepEqual(squadSharedSync(['calibrateWeapons'], { calibrateWeapons: false }, { calibrateWeapons: true }), { calibrateWeapons: false });
+  // A Targeting Solution's picked benefit travels as the whole object.
+  const ts = { active: true, benefit: 'system', system: 'engines' };
+  assert.deepEqual(squadSharedSync(['targetingSolution'], { targetingSolution: ts }, { targetingSolution: { active: true, benefit: null, system: null } }), { targetingSolution: ts });
+  // Already equal: nothing to write (this is what stops the echo).
+  assert.equal(squadSharedSync(['targetingSolution'], { targetingSolution: ts }, { targetingSolution: { ...ts } }), null);
+  assert.equal(squadSharedSync(['calibrateWeapons'], {}, {}), null);
+  // Per-ship flags never travel.
+  assert.equal(squadSharedSync(['shipStatus', 'modulatedShields', 'shieldsLowered', 'squadDefeated'], { shipStatus: 'destroyed', modulatedShields: true }, {}), null);
+  // Defence mode and who set it go together.
+  assert.deepEqual(squadSharedSync(['defenseMode', 'defenseModeSetBy'], { defenseMode: 'evasive-action', defenseModeSetBy: 'cb1' }, {}),
+    { defenseMode: 'evasive-action', defenseModeSetBy: 'cb1' });
+  // Conditions: only Attack Pattern is shared; a member's own Stun stays put.
+  assert.deepEqual(squadSharedSync(['conditions'], { conditions: ['attack-pattern', 'disabled'] }, { conditions: ['stun'] }), { conditions: ['stun', 'attack-pattern'] });
+  assert.deepEqual(squadSharedSync(['conditions'], { conditions: [] }, { conditions: ['attack-pattern', 'stun'] }), { conditions: ['stun'] });
+  assert.equal(squadSharedSync(['conditions'], { conditions: ['dead'] }, { conditions: [] }), null, 'a member dying is not shared');
+}
+
+// ── Regenerate Shields across a squadron: lowest first, spill to the next ──
+{
+  const { squadShieldPlan } = await import('../scripts/squad-data.js');
+  const ships = [
+    { id: 'A', value: 6, max: 10 },   // rolled
+    { id: 'B', value: 2, max: 10 },
+    { id: 'C', value: 4, max: 8 },
+  ];
+  // 3 all go to B, the lowest.
+  assert.deepEqual(squadShieldPlan(ships, 3), { gains: [{ id: 'B', from: 2, to: 5, gain: 3 }], leftover: 0 });
+  // 12: B fills (8), then C (4 of its 4 missing).
+  assert.deepEqual(squadShieldPlan(ships, 12), { gains: [
+    { id: 'B', from: 2, to: 10, gain: 8 },
+    { id: 'C', from: 4, to: 8, gain: 4 },
+  ], leftover: 0 });
+  // 20: B, C, then A; 4 left over once all are full.
+  const all = squadShieldPlan(ships, 20);
+  assert.deepEqual(all.gains.map(g => [g.id, g.to]), [['B', 10], ['C', 8], ['A', 10]]);
+  assert.equal(all.leftover, 4);
+  // Ties: the ship missing more first, then the order given.
+  assert.equal(squadShieldPlan([{ id: 'A', value: 3, max: 6 }, { id: 'B', value: 3, max: 9 }], 1).gains[0].id, 'B');
+  assert.equal(squadShieldPlan([{ id: 'A', value: 3, max: 6 }, { id: 'B', value: 3, max: 6 }], 1).gains[0].id, 'A');
+  // Full ships and lowered shields (max 0) take nothing.
+  assert.deepEqual(squadShieldPlan([{ id: 'A', value: 10, max: 10 }, { id: 'B', value: 0, max: 0 }], 5), { gains: [], leftover: 5 });
+  // A lone ship behaves as before: capped at its maximum.
+  assert.deepEqual(squadShieldPlan([{ id: 'A', value: 7, max: 9 }], 4), { gains: [{ id: 'A', from: 7, to: 9, gain: 2 }], leftover: 2 });
+  assert.deepEqual(squadShieldPlan([], 4), { gains: [], leftover: 4 });
+  assert.deepEqual(squadShieldPlan([{ id: 'A', value: 1, max: 5 }], -3), { gains: [], leftover: 0 });
+}
+
 console.log('squad-data: all assertions passed');

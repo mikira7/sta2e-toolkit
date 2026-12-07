@@ -13,29 +13,88 @@
  *
  * Entry shape (the queue is a plain array the caller owns and mutates in
  * place — the drop wiring and every row's buttons close over that array):
- *   { id, actorId, actor, name, img, isLinked, isWildcard, wildcardPath, quantity }
+ *   { id, actorId, actor, name, img, isLinked, isWildcard, wildcardPath, quantity,
+ *     squad, cloak }
+ *
+ * Two presets ride on an entry, each a toggle key on its row:
+ *   • `squad` — the copies of that entry arrive as one squad (the token flag
+ *     `squad`, one random id per entry). Offered only while the optional squad
+ *     rule is on, for an unlinked actor that can join one (`squadKindOf`), and
+ *     only counts with two or more copies. One entry is one squad because a
+ *     squad must come from one base actor.
+ *   • `cloak` — the ship arrives already cloaked. Offered only where the queue
+ *     was built with `{cloak: true}` (the Ships tab) and the actor has a
+ *     cloaking device. The tab does the cloaking; this only records the choice.
+ * Both are read back as `squadId` / `cloak` on each `expandQueue` item and
+ * written into token data by `applySpawnPresets`.
  */
+
+import { SQUAD_FLAG, squadKindOf, squadRulesOn } from "./squad.js";
+import { hasCloakingDevice } from "./combat/combat-definitions.js";
 
 /** Per-actor copy limit. There is no *total* cap here; tabs impose their own. */
 export const MAX_PER_ACTOR = 20;
+
+const MODULE = "sta2e-toolkit";
 
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" }[c]));
 
 // ── Markup ────────────────────────────────────────────────────────────────────
 
-/** The drop zone and its (initially empty) list. */
-export function buildQueueHTML({ hint = "⟡ Drag tokens or actors from sidebar ⟡" } = {}) {
+/**
+ * The drop zone and its (initially empty) list. `cloak` offers the Cloak preset
+ * on rows whose actor has a cloaking device; it is stamped on the zone so every
+ * later render of the rows can see it without being passed it.
+ */
+export function buildQueueHTML({ hint = "⟡ Drag tokens or actors from sidebar ⟡", cloak = false } = {}) {
   return `
-    <div class="sw-drop-zone">
+    <div class="sw-drop-zone"${cloak ? ` data-cloak="1"` : ""}>
       <div class="sw-drop-hint">${esc(hint)}</div>
       <div class="sw-token-list"></div>
     </div>`;
 }
 
+// ── Presets ───────────────────────────────────────────────────────────────────
+
+/** Can this entry be preset as a squad? */
+export function canPresetSquad(entry) {
+  return !entry.isLinked && squadRulesOn() && !!squadKindOf(entry.actor);
+}
+
+/** Can this entry be preset to arrive cloaked? */
+export function canPresetCloak(entry) {
+  return hasCloakingDevice(entry.actor);
+}
+
+/**
+ * Write an item's presets into the token data about to be created: the squad
+ * flag, and `hidden` for a ship arriving cloaked (so no player ever sees it
+ * appear). The cloak itself — status, shields — is the caller's, after creation.
+ */
+export function applySpawnPresets(data, item) {
+  if (item?.squadId) foundry.utils.setProperty(data, `flags.${MODULE}.${SQUAD_FLAG}`, item.squadId);
+  if (item?.cloak) data.hidden = true;
+  return data;
+}
+
+function _toggleKey(label, title, on, onChange) {
+  const key = document.createElement("span");
+  key.className = `sw-row-toggle${on ? " is-on" : ""}`;
+  key.textContent = label;
+  key.title = title;
+  key.addEventListener("click", () => {
+    const next = !key.classList.contains("is-on");
+    key.classList.toggle("is-on", next);
+    onChange(next);
+  });
+  return key;
+}
+
 // ── Rows ──────────────────────────────────────────────────────────────────────
 
 function buildQueueItem(entry, queue, container) {
+  const offerCloak = container.closest(".sw-drop-zone")?.dataset.cloak === "1";
   const item = document.createElement("div");
   item.className = "sw-token-item";
   item.dataset.id = entry.id;
@@ -54,6 +113,28 @@ function buildQueueItem(entry, queue, container) {
   badge.textContent = entry.isLinked ? "LINKED" : (entry.isWildcard ? "WILD" : "UNLINK");
   item.appendChild(badge);
 
+  // Presets. The squad key dims while there is only one copy, since a squad of
+  // one is no squad; the choice is kept, so raising the count brings it back.
+  let squadKey = null;
+  if (canPresetSquad(entry)) {
+    const kind = squadKindOf(entry.actor) === "ship" ? "squadron" : "squad";
+    squadKey = _toggleKey(kind === "squadron" ? "SQDN" : "SQUAD",
+      `The copies of ${entry.name} arrive as one ${kind} (needs 2 or more).`,
+      !!entry.squad, on => { entry.squad = on; });
+    squadKey.classList.toggle("is-dim", entry.quantity < 2);
+    item.appendChild(squadKey);
+  } else {
+    entry.squad = false;
+  }
+  if (offerCloak && canPresetCloak(entry)) {
+    item.appendChild(_toggleKey("CLOAK",
+      `${entry.name} arrives with its cloaking device engaged — hidden, shields down, no warp flash.`,
+      !!entry.cloak, on => { entry.cloak = on; }));
+  } else {
+    entry.cloak = false;
+  }
+  const dimSquad = () => squadKey?.classList.toggle("is-dim", entry.quantity < 2);
+
   // A linked actor has exactly one token by definition, so no quantity control.
   if (!entry.isLinked) {
     const qCtrl = document.createElement("div");
@@ -68,10 +149,10 @@ function buildQueueItem(entry, queue, container) {
     plus.className   = "sw-qty-btn";
     plus.textContent = "+";
     minus.addEventListener("click", () => {
-      if (entry.quantity > 1) { entry.quantity--; display.textContent = entry.quantity; }
+      if (entry.quantity > 1) { entry.quantity--; display.textContent = entry.quantity; dimSquad(); }
     });
     plus.addEventListener("click", () => {
-      if (entry.quantity < MAX_PER_ACTOR) { entry.quantity++; display.textContent = entry.quantity; }
+      if (entry.quantity < MAX_PER_ACTOR) { entry.quantity++; display.textContent = entry.quantity; dimSquad(); }
       else ui.notifications.warn(`Maximum ${MAX_PER_ACTOR} copies per actor.`);
     });
     qCtrl.append(minus, display, plus);
@@ -119,13 +200,24 @@ export function queueTotal(queue) {
   return queue.reduce((sum, e) => sum + (e.isLinked ? 1 : e.quantity), 0);
 }
 
-/** Flatten to one entry per token, numbering the copies. */
+/**
+ * The squad id this entry's copies will share, or null — a fresh id per call,
+ * so spawning the same queue twice makes two squads. Re-checks the rule, since
+ * the setting may have been turned off while the queue sat there.
+ */
+export function entrySquadId(entry, count = entry.isLinked ? 1 : entry.quantity) {
+  return entry.squad && count >= 2 && canPresetSquad(entry) ? foundry.utils.randomID() : null;
+}
+
+/** Flatten to one entry per token, numbering the copies and carrying the presets. */
 export function expandQueue(queue) {
   const out = [];
   for (const entry of queue) {
     const count = entry.isLinked ? 1 : entry.quantity;
+    const squadId = entrySquadId(entry, count);
+    const cloak = !!entry.cloak && canPresetCloak(entry);
     for (let i = 0; i < count; i++) {
-      out.push({ ...entry, displayName: count > 1 ? `${entry.name} ${i + 1}` : entry.name });
+      out.push({ ...entry, squadId, cloak, displayName: count > 1 ? `${entry.name} ${i + 1}` : entry.name });
     }
   }
   return out;
@@ -182,6 +274,8 @@ export function wireQueue(scope, queue) {
       isWildcard:   isWild,
       wildcardPath: isWild ? (proto?.texture?.src ?? proto?.img) : null,
       quantity:     1,
+      squad:        false,
+      cloak:        false,
     };
 
     queue.push(entry);

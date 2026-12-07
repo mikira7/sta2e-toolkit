@@ -156,3 +156,104 @@ export function squadFollowPlan(leaderCenter, destination, members) {
       delayMs: (i + 1) * FOLLOW_STEP_MS,
     }));
 }
+
+// ── Shared task state ──────────────────────────────────────────────────────
+// A squad acts as one, so a task one member takes leaves its state on every
+// member. These toolkit token flags are copied across the squad whenever any
+// member's changes — set or cleared, by any code path — so whichever member
+// leads the next roll sees the benefit, and spending it clears it everywhere.
+
+/** Token flags kept equal on every member of a squad. */
+export const SQUAD_SHARED_FLAGS = Object.freeze([
+  "targetingSolution",   // Targeting Solution, and the benefit picked for it
+  "calibrateWeapons",    // +1 damage on the next attack
+  "calibrateSensors",    // next sensor task
+  "weaponsArmed",        // Prepare: Arm / Disarm Weapons
+  "defenseMode",         // Evasive Action / Defensive Fire
+  "defenseModeSetBy",    // the combatant whose next turn ends it
+  "reroutedPower_communications", "reroutedPower_computers", "reroutedPower_engines",
+  "reroutedPower_sensors", "reroutedPower_structure", "reroutedPower_weapons",
+]);
+
+/** Conditions (in the `conditions` flag array) a squad shares. */
+export const SQUAD_SHARED_CONDITIONS = Object.freeze(["attack-pattern"]);
+
+/** Marks a key a member must lose in a `squadSharedSync` result. */
+export const SQUAD_UNSET = Symbol("squadUnset");
+
+/** The flag keys an update touched, "-=" deletion prefixes stripped. */
+export function touchedFlagKeys(flagChanges) {
+  if (!flagChanges || typeof flagChanges !== "object") return [];
+  return Object.keys(flagChanges).map(k => k.startsWith("-=") ? k.slice(2) : k);
+}
+
+function _same(a, b) {
+  return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+}
+
+/**
+ * What a squad member's flags must become to match the member that changed.
+ * @param {string[]} touched   flag keys the source's update touched
+ * @param {object} sourceFlags the source's toolkit flags AFTER the update
+ * @param {object} peerFlags   the member's toolkit flags now
+ * @returns {object|null} key → value (SQUAD_UNSET to remove), or null if it already matches
+ */
+export function squadSharedSync(touched, sourceFlags = {}, peerFlags = {}) {
+  const src = sourceFlags ?? {};
+  const peer = peerFlags ?? {};
+  const out = {};
+  for (const key of new Set(touched ?? [])) {
+    if (SQUAD_SHARED_FLAGS.includes(key)) {
+      const has = src[key] !== undefined && src[key] !== null;
+      if (!has) {
+        if (peer[key] !== undefined && peer[key] !== null) out[key] = SQUAD_UNSET;
+      } else if (!_same(src[key], peer[key])) {
+        out[key] = src[key];
+      }
+    } else if (key === "conditions") {
+      const srcConds = Array.isArray(src.conditions) ? src.conditions : [];
+      let next = Array.isArray(peer.conditions) ? [...peer.conditions] : [];
+      let changed = false;
+      for (const c of SQUAD_SHARED_CONDITIONS) {
+        const want = srcConds.includes(c);
+        const has = next.includes(c);
+        if (want && !has) { next.push(c); changed = true; }
+        if (!want && has) { next = next.filter(x => x !== c); changed = true; }
+      }
+      if (changed) out.conditions = next;
+    }
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/**
+ * Regenerate Shields for a squadron: the restored total goes to the ship with
+ * the lowest shields first, filling it to its maximum, and whatever is left
+ * spills to the next lowest, and so on. Lowest is by current value; a tie goes
+ * to the ship missing more, then to the order given (the ship that rolled
+ * first). A ship with nothing missing (full, or shields lowered to max 0)
+ * takes nothing. Anything left once every ship is full is wasted.
+ * @param {Array<{id: string, value: number, max: number}>} ships
+ * @param {number} restore  base restore plus 2 per Momentum / Threat spent
+ * @returns {{gains: Array<{id, from, to, gain}>, leftover: number}}
+ *   gains in the order they are filled, ships that gained nothing left out
+ */
+export function squadShieldPlan(ships, restore) {
+  let left = Math.max(0, Math.floor(Number(restore) || 0));
+  const order = Array.from(ships ?? [])
+    .map((s, i) => {
+      const max = Math.max(0, Number(s?.max) || 0);
+      const value = Math.min(max, Math.max(0, Number(s?.value) || 0));
+      return { id: s?.id, value, max, missing: max - value, i };
+    })
+    .filter(s => s.id && s.missing > 0)
+    .sort((a, b) => a.value - b.value || b.missing - a.missing || a.i - b.i);
+  const gains = [];
+  for (const s of order) {
+    if (left <= 0) break;
+    const gain = Math.min(s.missing, left);
+    left -= gain;
+    gains.push({ id: s.id, from: s.value, to: s.value + gain, gain });
+  }
+  return { gains, leftover: left };
+}

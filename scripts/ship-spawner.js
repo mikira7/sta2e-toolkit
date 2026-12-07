@@ -26,7 +26,11 @@ import {
   swColumns, swPanel, swGrid, swField, swCheckField, swSelect, swInput,
   swOptions, swKey,
 } from "./spawn-chrome.js";
-import { buildQueueHTML, renderQueue, wireQueue, queueTotal } from "./spawn-queue.js";
+import {
+  buildQueueHTML, renderQueue, wireQueue, queueTotal,
+  applySpawnPresets, canPresetCloak, entrySquadId,
+} from "./spawn-queue.js";
+import { applyCloakEngage } from "./combat/combat-hud-core.js";
 import { SPAWN_PATTERNS, calcSpawnOffsets } from "./spawn-patterns.js";
 import { buildSpawnTokenData, protoHalfSize } from "./token-spawn-utils.js";
 import { runShipWarpArrival } from "./combat/ship-card-movement.js";
@@ -133,10 +137,14 @@ function expandQueue() {
 
   for (const entry of _queue) {
     const count = entry.isLinked ? 1 : entry.quantity;
+    // Presets from the row's toggles: one squadron per entry, and cloaked arrival.
+    const squadId = entrySquadId(entry, count);
+    const cloak = !!entry.cloak && canPresetCloak(entry);
     for (let i = 0; i < count; i++) {
       const { halfW, halfH } = protoHalfSize(entry.actor);
       out.push({
         actor: entry.actor,
+        squadId, cloak,
         displayName: count > 1 ? `${entry.name} ${i + 1}` : entry.name,
         halfW,
         halfH,
@@ -164,8 +172,11 @@ async function spawnFleet(slots, centres, heading, { snap, delay, warpStyle }) {
         name: slot.displayName,
         x, y,
         rotation: slot.rotation ?? bearingToTokenRotation(heading),
-        alpha: 0,
+        // A cloaked ship is created hidden and at full alpha: there is no
+        // arrival to fade it in through, and the GM still sees it as hidden.
+        alpha: slot.cloak ? 1 : 0,
       });
+      applySpawnPresets(data, slot);
 
       const [created] = await canvas.scene.createEmbeddedDocuments("Token", [data]);
       if (!created) throw new Error("Token creation returned nothing.");
@@ -174,11 +185,19 @@ async function spawnFleet(slots, centres, heading, { snap, delay, warpStyle }) {
       // yield the transporter's beam-in needs.
       await new Promise(r => setTimeout(r, 50));
       const tok = canvas.tokens.get(created.id);
+      if (slot.cloak) {
+        // Already cloaked when it drops out of warp, so no flash to give it
+        // away: the same engage every other route uses (invisible, hidden,
+        // shields lowered and saved for the decloak), with no shimmer, sound
+        // or card.
+        await applyCloakEngage(created.actor ?? tok?.actor, tok ?? { document: created, name: created.name },
+          { announce: false, instant: true });
+      }
       // Style resolved from the source actor rather than the token: the token
       // was created moments ago and its synthetic actor may not resolve yet.
       // The dialog's choice wins over the ship's own default, and a ship that
       // lacks the trait for it falls back to the standard flash.
-      if (tok) await runShipWarpArrival(tok, heading, {
+      else if (tok) await runShipWarpArrival(tok, heading, {
         style: resolveRequestedWarpStyle(slot.actor, warpStyle),
       });
       spawned++;
@@ -363,7 +382,7 @@ function buildContent(prefs) {
 
   const left = [
     swPanel("Fleet Configuration", config),
-    swPanel("Ship Queue", buildQueueHTML({ hint: "⟡ Drag ship actors or tokens here ⟡" }), {
+    swPanel("Ship Queue", buildQueueHTML({ hint: "⟡ Drag ship actors or tokens here ⟡", cloak: true }), {
       meta: "drag ships here",
     }),
   ].join("");

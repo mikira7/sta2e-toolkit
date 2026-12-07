@@ -39,7 +39,7 @@ import {
   removeBufferGroup,
   wireBufferButtons,
 } from "./spawn-buffer.js";
-import { buildQueueHTML, renderQueue, wireQueue, expandQueue, queueTotal } from "./spawn-queue.js";
+import { buildQueueHTML, renderQueue, wireQueue, expandQueue, queueTotal, applySpawnPresets } from "./spawn-queue.js";
 import { Q_COLOR, playQSceneFlash, qSnapIn } from "./q-vfx.js";
 import {
   Q_BUFFER_SETTING,
@@ -68,10 +68,10 @@ function _defaultSpacing() {
 // ── Spawn ─────────────────────────────────────────────────────────────────────
 
 /** One arrival. `radius` drives the placement preview, halfW/halfH the maths. */
-function _qItem({ actor, displayName, isWildcard, wildcardPath, resolvedImg, appearance = null }) {
+function _qItem({ actor, displayName, isWildcard, wildcardPath, resolvedImg, appearance = null, squadId = null }) {
   const { halfW, halfH } = protoHalfSize(actor);
   return {
-    actor, displayName, isWildcard, wildcardPath, resolvedImg, appearance,
+    actor, displayName, isWildcard, wildcardPath, resolvedImg, appearance, squadId,
     halfW, halfH,
     radius: Math.max(Math.max(halfW, halfH) * 0.9, 25),
   };
@@ -97,6 +97,7 @@ async function _materializeQ(items, centres, { snap = false } = {}) {
       const data = await buildSpawnTokenData(item.actor, {
         name: item.displayName, x, y, alpha: 0, appearance: item.appearance,
       });
+      applySpawnPresets(data, { squadId: item.squadId });
 
       // A restored guest comes back wearing the image they left with, rather
       // than a fresh wildcard roll.
@@ -143,6 +144,7 @@ async function _snapInQueue(queue, { pattern, spacing, location }) {
   }
 
   const items = expandQueue(queue).map(entry => _qItem({
+    squadId:      entry.squadId,
     actor:        entry.actor,
     displayName:  entry.displayName,
     isWildcard:   entry.isWildcard,

@@ -52,11 +52,10 @@
  * and the dice roller and its task card use it too (npc-roller.js), so the
  * roller and the cards follow the sheet.
  *
- * A leaf: imports only lcars-theme.js and actor-faction.js (itself a leaf).
+ * A leaf: imports only lcars-theme.js.
  */
 
 import { getCampaignLcThemeKey } from "./lcars-theme.js";
-import { resolveActorFactionKey } from "./actor-faction.js";
 
 /** The sheet class → its kind. Render hooks are named after the class. */
 const SHEET_KINDS = {
@@ -82,10 +81,19 @@ const ALL_ERA_CLASSES = [...new Set(Object.values(ERA_CLASSES).flat())];
 
 const SKIN_FLAG = "sheetSkin";
 
+/** The LCARS themes. They have no overlay: the sheet keeps the system's markup
+ *  and main.js's _applySheetTheme recolours it. A sheet wearing one by choice
+ *  is stamped `data-sta2e-lcars="<id>"`, which main.js writes a scoped block of
+ *  that theme's recolour for, and which the campaign-theme block skips. */
+export const LCARS_SHEET_SKINS = ["lcars-tng", "lcars-fc", "blue"];
+
 /** The Sheet Skin choices, in dialog order. */
 const SHEET_SKINS = [
   { id: "",            label: "Auto (campaign theme; Klingon / Romulan by faction)" },
   { id: "system",      label: "System sheet (use the palette below)" },
+  { id: "lcars-tng",   label: "LCARS TNG" },
+  { id: "lcars-fc",    label: "LCARS First Contact" },
+  { id: "blue",        label: "Starfleet Blue" },
   { id: "tos-panel",   label: "TOS Console Viewer" },
   { id: "tmp-console", label: "TMP Console" },
   { id: "tmp-monitor", label: "TMP Monitor" },
@@ -112,8 +120,19 @@ function _factionSkin(actor) {
   const species = String(actor.system?.species ?? "").toLowerCase();
   if (/klingon/.test(species)) return "klingon";
   if (/romulan/.test(species)) return "romulan";
-  const key = resolveActorFactionKey(actor);
-  return key === "klingon" || key === "romulan" ? key : null;
+  // Name and traits only count when they NAME the faction: a trait counts if it
+  // starts with it ("Klingon", "Klingon Starship", "Romulan Warbird"), so
+  // "Friend to the Klingons" or "Hates Romulans" does not dress a sheet. Not
+  // resolveActorFactionKey, whose loose match is right for VFX but not here.
+  const traits = [
+    ...String(actor.system?.traits ?? "").split(/[,;\n]+/),
+    ...[...(actor.items ?? [])].filter(i => i?.type === "trait").map(i => i.name ?? ""),
+  ];
+  for (const key of ["klingon", "romulan"]) {
+    const lead = new RegExp(`^\\s*(half-)?${key}\\b`, "i");
+    if (lead.test(actor.name ?? "") || traits.some(t => lead.test(t))) return key;
+  }
+  return null;
 }
 
 /**
@@ -164,6 +183,9 @@ function _apply(app, kind) {
   for (const cls of ALL_ERA_CLASSES) root.classList.toggle(cls, era.includes(cls));
   if (era.length) root.dataset.sta2eSheet = kind;
   else delete root.dataset.sta2eSheet;
+  // An LCARS skin chosen for this actor: a recolour, not an overlay.
+  if (LCARS_SHEET_SKINS.includes(skin)) root.dataset.sta2eLcars = skin;
+  else delete root.dataset.sta2eLcars;
 }
 
 /** Re-tag every open sheet — after a theme or setting change. */

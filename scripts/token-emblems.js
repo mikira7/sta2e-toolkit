@@ -8,7 +8,8 @@
  * emblem is per token, like the pips.
  *
  * Three kinds:
- *   built-in  drawn here in vector (`tng`, `ds9` commbadges) — crisp at any size
+ *   built-in  drawn here in vector (`tng`, `ds9` commbadges, the `klingon-trefoil`)
+ *             — crisp at any size
  *   shipped   images bundled in assets/emblems/ (Starfleet, Cardassian, Klingon),
  *             each with its own default framing (`frame`)
  *   library   an image in the world setting `tokenEmblems` ({id, name, src}),
@@ -34,10 +35,14 @@ export const BUILTIN_EMBLEMS = [
   { id: "starfleet-delta",   name: "Starfleet Delta",   src: `${EMBLEM_ASSETS}/starfleet-delta.webp`,   frame: "disc" },
   { id: "cardassian-union",  name: "Cardassian Union",  src: `${EMBLEM_ASSETS}/cardassian-union.webp`,  frame: "oval" },
   { id: "klingon-empire",    name: "Klingon Empire",    src: `${EMBLEM_ASSETS}/klingon-empire.webp`,    frame: "plain" },
+  { id: "klingon-trefoil",   name: "Klingon Trefoil (Blood Red)" },
 ];
 
-/** The two commbadges drawn in vector here; every other emblem is an image. */
-export const VECTOR_EMBLEMS = new Set(["tng", "ds9"]);
+/**
+ * The emblems drawn in vector here; every other emblem is an image. The two
+ * commbadges sit on the starfield disc; the trefoil brings its own black disc.
+ */
+export const VECTOR_EMBLEMS = new Set(["tng", "ds9", "klingon-trefoil"]);
 
 // ── Library ──────────────────────────────────────────────────────────────────
 
@@ -289,6 +294,97 @@ function drawDs9(ctx, x, y, r) {
 }
 
 /**
+ * The Klingon trefoil in blood red and gold: a gold-rimmed black disc, the long
+ * kite-shaped spike rising out of it, and two blades sweeping out below, parted
+ * from the spike by a black V. The outlines are traced from a 250 x 291
+ * reference (y down; the red fill, inside the gold edge) and fitted so the whole
+ * insignia, gold included, spans the emblem's diameter — the spike and blade
+ * tips reach past the disc as on the insignia.
+ */
+const TREFOIL = {
+  disc: [114.5, 190, 82],
+  spike: [[114, 20], [118, 58], [124, 90], [137, 135], [147, 157], [145, 163], [141, 168], [119, 206],
+          [114, 212], [80, 159], [94, 125], [102, 96], [110, 55]],
+  left:  [[66, 180], [99, 236], [85, 237], [70, 241], [66, 241], [49, 247], [30, 258], [22, 264], [10, 277],
+          [6, 263], [6, 248], [9, 238], [16, 225], [20, 220], [39, 201]],
+  right: [[160, 182], [162, 183], [172, 197], [184, 209], [201, 221], [213, 227], [225, 231], [241, 234],
+          [234, 241], [225, 246], [215, 249], [199, 250], [181, 249], [163, 246], [128, 237]],
+};
+
+/**
+ * A traced outline as the current path: sharp corners stay sharp, everything
+ * else is smoothed through the midpoints, so the facets of the trace vanish.
+ */
+function _tracedPath(ctx, pts, X, Y, sharpDeg = 38) {
+  const n = pts.length;
+  const sharp = pts.map((p, i) => {
+    const a = pts[(i + n - 1) % n], b = pts[(i + 1) % n];
+    const t1 = Math.atan2(p[1] - a[1], p[0] - a[0]), t2 = Math.atan2(b[1] - p[1], b[0] - p[0]);
+    const turn = Math.abs(((t2 - t1) * 180 / Math.PI + 540) % 360 - 180);
+    return turn > sharpDeg;
+  });
+  const mid = (i) => { const a = pts[i % n], b = pts[(i + 1) % n]; return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; };
+  // Start on a sharp corner when there is one, so the path closes cleanly.
+  const s = Math.max(0, sharp.indexOf(true));
+  ctx.beginPath();
+  ctx.moveTo(X(pts[s][0]), Y(pts[s][1]));
+  for (let j = 1; j <= n; j++) {
+    const i = (s + j) % n, p = pts[i];
+    if (sharp[i] || sharp[(i + 1) % n] && sharp[(i + n - 1) % n]) { ctx.lineTo(X(p[0]), Y(p[1])); continue; }
+    const m = sharp[(i + 1) % n] ? pts[(i + 1) % n] : mid(i);
+    ctx.quadraticCurveTo(X(p[0]), Y(p[1]), X(m[0]), Y(m[1]));
+    if (sharp[(i + 1) % n]) j++;   // landed on the next corner already
+  }
+  ctx.closePath();
+}
+
+function drawKlingonTrefoil(ctx, x, y, r) {
+  // Bounds of the reference, gold edge included: x 3–246, y 3–282.
+  const k = (r * 0.98) / 139.5;
+  const X = (u) => x + (u - 124.5) * k, Y = (v) => y + (v - 142.5) * k;
+  const edge = 7 * k;                         // gold edge: half of it shows outside the red
+  const gold = () => {
+    const g = ctx.createLinearGradient(0, Y(3), 0, Y(282));
+    g.addColorStop(0, "#f7d27a");
+    g.addColorStop(0.5, "#e0a43c");
+    g.addColorStop(1, "#b9781e");
+    return g;
+  };
+  ctx.save();
+  ctx.lineJoin = "miter";
+  ctx.miterLimit = 10;
+
+  // The black disc on its gold rim.
+  const [dx, dy, dr] = TREFOIL.disc;
+  ctx.beginPath();
+  ctx.arc(X(dx), Y(dy), (dr + 3.5) * k, 0, Math.PI * 2);
+  ctx.fillStyle = gold();
+  ctx.shadowColor = "rgba(0,0,0,0.6)";
+  ctx.shadowBlur = 4 * k;
+  ctx.fill();
+  ctx.shadowColor = "transparent";
+  ctx.beginPath();
+  ctx.arc(X(dx), Y(dy), dr * k, 0, Math.PI * 2);
+  ctx.fillStyle = "#040202";
+  ctx.fill();
+
+  // Each blade: the gold edge stroked wide, then the red laid over its inner half.
+  for (const pts of [TREFOIL.spike, TREFOIL.left, TREFOIL.right]) {
+    _tracedPath(ctx, pts, X, Y);
+    ctx.lineWidth = Math.max(1, edge);
+    ctx.strokeStyle = gold();
+    ctx.stroke();
+    const ys = pts.map(p => p[1]);
+    const g = ctx.createLinearGradient(0, Y(Math.min(...ys)), 0, Y(Math.max(...ys)));
+    g.addColorStop(0, "#6e0606");
+    g.addColorStop(1, "#520202");
+    ctx.fillStyle = g;
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/**
  * Stamp an emblem centred on (x, y) with radius r.
  *
  * @param {CanvasRenderingContext2D} ctx
@@ -296,6 +392,10 @@ function drawDs9(ctx, x, y, r) {
  *   `image` is the loaded library image (null for built-ins).
  */
 export function drawEmblem(ctx, x, y, r, { id, image = null, frame = "disc" } = {}) {
+  if (id === "klingon-trefoil") {
+    drawKlingonTrefoil(ctx, x, y, r);
+    return;
+  }
   if (VECTOR_EMBLEMS.has(id)) {
     drawDisc(ctx, x, y, r);
     (id === "ds9" ? drawDs9 : drawTng)(ctx, x, y, r);

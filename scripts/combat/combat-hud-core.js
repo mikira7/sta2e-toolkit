@@ -51,9 +51,10 @@ import {
   complicationsIgnored,
 } from "../npc-roller.js";
 import { addAssistPending, clearAssistPending } from "../assist-pending.js";
-import { getSquadAttack, squadBonusFor, squadExtraHitCandidates, squadKindOf, squadDefeatCandidates } from "../squad.js";
+import { getSquadAttack, squadBonusFor, squadExtraHitCandidates, squadKindOf, squadDefeatCandidates, getSquadMembers, squadIdOf, squadRulesOn } from "../squad.js";
 import { playSquadVolley } from "../squad-volley.js";
-import { squadBonusLabel, squadExtraHitCost } from "../squad-data.js";
+import { squadPeerTokens, runForSquad } from "../squad-tasks.js";
+import { squadBonusLabel, squadExtraHitCost, squadShieldPlan } from "../squad-data.js";
 import { playGroundPhaserCone } from "../ground-phaser-vfx.js";
 import { fireGroundEnergyVFX } from "../ground-energy-vfx.js";
 import { isDestructible, getDestructibleConfig, destructibleDifficulty, requestObjectOperation } from "../destructible-objects.js";
@@ -187,6 +188,121 @@ let _actionKindMap = null;
 // an attack is made by clicking a weapon, and _resolveWeapon marks it. Counting
 // it in both places would spend two Major Actions for one attack.
 const _ACTION_KIND_RESOLVED_ELSEWHERE = new Set(["ground-attack"]);
+
+/**
+ * " Squadron: all 3 ships." when the token leads a squad that shares the state
+ * a task just set (squad-tasks.js), else "".
+ */
+function _squadronNote(token) {
+  const n = squadPeerTokens(token).length;
+  if (!n) return "";
+  const kind = squadKindOf(token?.actor) === "ship" ? "ships" : "members";
+  return ` Squad${kind === "ships" ? "ron" : ""}: all ${n + 1} ${kind}.`;
+}
+
+/**
+ * Modulate Shields for the rest of a squadron. Each ship keeps its own state
+ * (a hit clears only the ship hit), so this is a fan-out, not shared state;
+ * a ship whose shields are at 0 cannot modulate and is skipped.
+ */
+async function _modulateSquadShields(token, on) {
+  for (const peer of squadPeerTokens(token)) {
+    const a = peer.actor;
+    if (!a) continue;
+    if (on && (a.system?.shields?.value ?? 0) <= 0) continue;
+    try { await CombatHUD.setModulatedShields(a, on); } catch (err) {
+      console.warn(`STA2e Toolkit | squadron modulate (${peer.name}):`, err);
+    }
+  }
+}
+
+/**
+ * Prepare for the rest of a squadron. Arm / Disarm Weapons is shared state
+ * (squad-tasks.js copies `weaponsArmed`); lowering and raising shields changes
+ * each ship's own track, so it is done here, ship by ship, exactly as the
+ * Prepare dialog does it for the ship that took the action. A ship already in
+ * the asked-for state is left alone.
+ */
+async function _prepareSquadShields(token, choice) {
+  if (choice !== "lower" && choice !== "raise") return;
+  for (const peer of squadPeerTokens(token)) {
+    const a = peer.actor;
+    if (!a?.system?.shields) continue;
+    const flagDoc = a.isToken && a.token && !a.token.isLinked
+      ? a.token : a.isToken ? (game.actors.get(a.id ?? a._id) ?? a) : a;
+    const lowered = CombatHUD.getShieldsLowered(a);
+    try {
+      if (choice === "lower" && !lowered) {
+        const cur = a.system.shields.value ?? 0;
+        const max = a.system.shields.max   ?? 0;
+        await CombatHUD.setShieldsLowered(a, true, cur);
+        await flagDoc?.setFlag("sta2e-toolkit", "shieldsSavedMax2", max).catch(() => {});
+        await a.update({ "system.shields.value": 0, "system.shields.max": 0 });
+      } else if (choice === "raise" && lowered) {
+        const cur        = a.system.shields.value ?? 0;
+        const max        = a.system.shields.max   ?? 0;
+        const savedValue = CombatHUD.getShieldsSavedMax(a) ?? cur;
+        const savedMax2  = flagDoc?.getFlag("sta2e-toolkit", "shieldsSavedMax2") ?? max;
+        await CombatHUD.setShieldsLowered(a, false);
+        await flagDoc?.unsetFlag("sta2e-toolkit", "shieldsSavedMax2").catch(() => {});
+        await a.update({
+          "system.shields.max":   savedMax2,
+          "system.shields.value": Math.min(savedValue, savedMax2),
+        });
+      }
+    } catch (err) {
+      console.warn(`STA2e Toolkit | squadron prepare (${peer.name}):`, err);
+    }
+  }
+}
+
+/**
+ * Regenerate Shields for a squadron: share `restore` out lowest shields first,
+ * filling each ship before the rest spills to the next, then post one card
+ * listing every ship that gained. Reserve Power and the spend are the caller's.
+ */
+async function _applySquadShieldRegen(ships, restore, { spend = 0, spendLabel = "" } = {}) {
+  const shield = t => t.actor?.system?.shields ?? {};
+  const plan = squadShieldPlan(ships.map(t => ({
+    id: t.id, value: shield(t).value ?? 0, max: shield(t).max ?? 0,
+  })), restore);
+  const rows = [];
+  for (const g of plan.gains) {
+    const t = ships.find(s => s.id === g.id);
+    try {
+      await t.actor.update({ "system.shields.value": g.to });
+      rows.push({ name: t.name, ...g, max: shield(t).max ?? g.to });
+    } catch (err) {
+      console.warn(`STA2e Toolkit | squadron shield regen (${t?.name}):`, err);
+    }
+  }
+  const cell = `background:rgba(0,200,100,0.07);border:1px solid ${LC.borderDim};border-radius:2px;padding:3px;`;
+  const cap  = `font-size:8px;color:${LC.textDim};text-transform:uppercase;letter-spacing:0.1em;font-family:${LC.font};`;
+  const list = rows.length
+    ? rows.map(r => `
+        <div style="display:flex;justify-content:space-between;gap:6px;font-size:11px;font-family:${LC.font};color:${LC.text};padding:1px 0;">
+          <span>${r.name}</span>
+          <span><span style="color:${LC.textDim};">${r.from} →</span>
+            <strong style="color:${LC.green};">${r.to}/${r.max}</strong>
+            <span style="color:${LC.green};">(+${r.gain})</span></span>
+        </div>`).join("")
+    : `<div style="font-size:11px;color:${LC.textDim};font-family:${LC.font};">Every ship's shields were already full.</div>`;
+  ChatMessage.create({
+    content: lcarsCard("🛡️ SHIELDS REGENERATED", LC.green, `
+      <div style="font-size:12px;font-weight:700;color:${LC.tertiary};
+        margin-bottom:4px;font-family:${LC.font};">Squadron — lowest shields first</div>
+      <div style="display:grid;grid-template-columns:repeat(${spend > 0 ? 2 : 1},1fr);gap:3px;text-align:center;margin-bottom:6px;">
+        <div style="${cell}"><div style="${cap}">Restored</div>
+          <div style="font-size:18px;font-weight:700;color:${LC.green};">+${restore}</div></div>
+        ${spend > 0 ? `<div style="${cell}"><div style="${cap}">${spendLabel}</div>
+          <div style="font-size:18px;font-weight:700;color:${LC.tertiary};">${spend}</div></div>` : ""}
+      </div>
+      ${list}
+      ${plan.leftover > 0 ? `<div style="font-size:9px;color:${LC.textDim};font-family:${LC.font};margin-top:4px;">
+        ${plan.leftover} more than the squadron could take — every ship is full.</div>` : ""}`),
+    speaker: { alias: "STA2e Toolkit" },
+  });
+}
 
 function _actionKind(key) {
   if (!key || _ACTION_KIND_RESOLVED_ELSEWHERE.has(key)) return null;
@@ -6525,9 +6641,12 @@ export class CombatHUD {
         )) return;
         await addCondition(token, "attack-pattern");
         await fireAttackPattern(token);
+        // The squadron flies the pattern together; squad-tasks.js copies the
+        // condition, and each ship shows it.
+        for (const peer of squadPeerTokens(token)) fireAttackPattern(peer).catch?.(() => {});
         ChatMessage.create({
           content: this._conditionChatCard(token.name, null, "Attack Pattern", "⚡",
-            "Conn officer may assist the next attack roll.")
+            `Conn officer may assist the next attack roll.${_squadronNote(token)}`)
         });
         this._refresh();
         break;
@@ -6548,9 +6667,10 @@ export class CombatHUD {
           )) return;
           await addCondition(token, action.key);
           await fireDefenseMode(token, action.key);
+          for (const peer of squadPeerTokens(token)) fireDefenseMode(peer, action.key).catch?.(() => {});
           ChatMessage.create({
             content: this._conditionChatCard(token.name, null, action.label, action.icon,
-              "Incoming attacks against this vessel are now Opposed Tasks. Expires next turn.")
+              `Incoming attacks against this vessel are now Opposed Tasks. Expires next turn.${_squadronNote(token)}`)
           });
         }
         this._refresh();
@@ -6661,6 +6781,10 @@ export class CombatHUD {
         // Toggle the built-in Foundry prone status icon on the token
         if (actor) {
           await actor.toggleStatusEffect("prone", { active: nowProne });
+        }
+        // A squad drops (and gets up) together.
+        for (const peer of squadPeerTokens(token)) {
+          try { await peer.actor?.toggleStatusEffect("prone", { active: nowProne }); } catch {}
         }
         ChatMessage.create({
           content: nowProne
@@ -6960,7 +7084,20 @@ export class CombatHUD {
                     guarderName:      actor.name,
                     guarderTokenId:   token?.id ?? null,
                     expiresForTokenId,
+                    ...(guardingSelf && squadIdOf(token) ? { expiresForSquadId: squadIdOf(token) } : {}),
                   });
+                  // A squad guarding itself guards every member, until the
+                  // squad's next turn (main.js reads expiresForSquadId).
+                  if (guardingSelf) {
+                    for (const peer of squadPeerTokens(token)) {
+                      await peer.document.setFlag("sta2e-toolkit", "guardActive", {
+                        guarderName:       actor.name,
+                        guarderTokenId:    token?.id ?? null,
+                        expiresForTokenId: peer.id,
+                        expiresForSquadId: squadIdOf(token),
+                      });
+                    }
+                  }
                 } catch(e) {
                   console.warn("STA2e Toolkit | Could not set guardActive flag:", e);
                 }
@@ -8005,6 +8142,7 @@ export class CombatHUD {
 
     }
 
+    await _prepareSquadShields(token, choice);
     game.sta2eToolkit?.combatHud?._refresh?.();
   }
 
@@ -8330,6 +8468,7 @@ export class CombatHUD {
     // Toggle — if already modulated, turn it off; otherwise activate
     const isActive = CombatHUD.getModulatedShields(actor);
     await CombatHUD.setModulatedShields(actor, !isActive);
+    await _modulateSquadShields(token, !isActive);
 
     if (!isActive) {
       ChatMessage.create({
@@ -17598,6 +17737,16 @@ export function getScanForWeaknessStateForAttacker(targetToken, attackerTokenId)
   if (attackerTokenId) {
     const match = states.find(state => state.sourceTokenId === attackerTokenId);
     if (match) return match;
+    // A squadron scans as one: a scan made by any member serves whichever
+    // member leads the attack.
+    if (squadRulesOn()) {
+      const attacker = (canvas?.scene?.tokens?.get?.(attackerTokenId))
+        ?? (doc(targetToken)?.parent?.tokens?.get?.(attackerTokenId));
+      const mates = attacker && squadIdOf(attacker)
+        ? new Set(getSquadMembers(attacker).map(m => m.id)) : null;
+      const mateMatch = mates ? states.find(state => mates.has(state.sourceTokenId)) : null;
+      if (mateMatch) return mateMatch;
+    }
   }
   return states.find(state => !state.sourceTokenId) ?? null;
 }
@@ -17922,6 +18071,10 @@ export async function applyDefenseModeForOfficer(shipActor, shipToken, condition
     if (isAttackPattern) await fireAttackPattern(shipToken);
     else                 await fireDefenseMode(shipToken, conditionKey);
   } catch {}
+  for (const peer of squadPeerTokens(shipToken)) {
+    Promise.resolve(isAttackPattern ? fireAttackPattern(peer) : fireDefenseMode(peer, conditionKey))
+      .catch(() => {});
+  }
   ChatMessage.create({
     content: lcarsCard(
       `${label} — ACTIVE`,
@@ -17966,6 +18119,7 @@ export async function applyModulateShieldsForOfficer(shipActor, shipToken) {
 
   const isActive = CombatHUD.getModulatedShields(shipActor);
   await CombatHUD.setModulatedShields(shipActor, !isActive);
+  await _modulateSquadShields(shipToken, !isActive);
 
   if (!isActive) {
     ChatMessage.create({
@@ -18232,6 +18386,7 @@ export async function applyPrepareForOfficer(shipActor, shipToken) {
     });
   }
 
+  await _prepareSquadShields(shipToken, choice);
   game.sta2eToolkit?.combatHud?._refresh?.();
 }
 
@@ -19284,10 +19439,37 @@ async function _cloakRestoreShields(actor) {
  * @param {Token}   shipToken          - The ship's canvas Token placeable
  * @param {object}  [options]
  * @param {boolean} [options.announce] - Post the CLOAKING DEVICE ENGAGED chat card
+ * @param {boolean} [options.squad]    - A squadron cloaks together: every other living
+ *   member that is not already cloaked runs the same sequence a beat behind, silent
+ *   and without a card of its own. Reserve Power is the caller's business, once.
+ * @param {boolean} [options.instant]  - No shimmer, sound or pause, and no squad fan-out:
+ *   a ship the spawn window places already cloaked (each queued copy is cloaked on its own).
  */
-export async function applyCloakEngage(shipActor, shipToken, { announce = true } = {}) {
+export async function applyCloakEngage(shipActor, shipToken, { announce = true, squad = true, instant = false } = {}) {
+  if (instant) return _cloakEngageOne(shipActor, shipToken, { announce, silent: true, instant: true });
+  if (!squad) return _cloakEngageOne(shipActor, shipToken, { announce });
+  const want = t => !_isTokenCloaked(t);
+  const followers = squadPeerTokens(shipToken).filter(want).map(t => t.name);
+  await runForSquad(shipToken, (tok, { follower }) => _cloakEngageOne(tok.actor, tok, {
+    announce: announce && !follower, silent: follower, followers: follower ? [] : followers,
+  }), { want });
+}
+
+/** Cloaked: the invisible condition or the hidden flag, as _handleCloakToggle reads it. */
+function _isTokenCloaked(token) {
+  return (token?.actor?.statuses?.has("invisible") ?? false) || !!token?.document?.hidden;
+}
+
+/** The squadron line on a cloak card: who went with the ship that announced it. */
+function _squadronCloakLine(followers, verb) {
+  if (!followers?.length) return "";
+  return `<br><span style="font-size:10px;">Squadron: ${followers.map(n => `<strong>${n}</strong>`).join(", ")} ${verb} with it.</span>`;
+}
+
+async function _cloakEngageOne(shipActor, shipToken, { announce = true, silent = false, followers = [], instant = false } = {}) {
   const LC   = getLcTokens();
-  const wait = (ms) => new Promise(r => setTimeout(r, ms));
+  const wait = (ms) => instant ? Promise.resolve() : new Promise(r => setTimeout(r, ms));
+  const shimmer = !!window.TokenMagic && !instant;
 
   // ── Shimmer → cloak ──────────────────────────────────────────────────────
   const _shimmerParams = [{
@@ -19299,9 +19481,9 @@ export async function applyCloakEngage(shipActor, shipToken, { announce = true }
       maskSpriteY: { active: true, speed: 0.07, animType: "move" },
     },
   }];
-  if (window.TokenMagic) try { await TokenMagic.addUpdateFilters(shipToken, _shimmerParams); } catch {}
+  if (shimmer) try { await TokenMagic.addUpdateFilters(shipToken, _shimmerParams); } catch {}
 
-  try {
+  if (!silent) try {
     const path = game.settings.get("sta2e-toolkit", "sndCloak");
     if (path) AudioHelper.play({ src: path, volume: 0.8, autoplay: true, loop: false }, true);
   } catch {}
@@ -19314,13 +19496,13 @@ export async function applyCloakEngage(shipActor, shipToken, { announce = true }
     shipToken.document.update({ hidden: true }),
   ]);
   await wait(200);
-  if (window.TokenMagic) try { await TokenMagic.deleteFilters(shipToken, "sta2e-cloak-shimmer"); } catch {}
+  if (shimmer) try { await TokenMagic.deleteFilters(shipToken, "sta2e-cloak-shimmer"); } catch {}
 
   if (announce) {
     ChatMessage.create({
       content: lcarsCard("🔇 CLOAKING DEVICE ENGAGED", "#aa44ff", `
         <div style="font-size:11px;color:${LC.text};font-family:${LC.font};">
-          <strong>${shipToken.name}</strong> has engaged its cloaking device.<br>
+          <strong>${shipToken.name}</strong> has engaged its cloaking device.${_squadronCloakLine(followers, "cloaked")}<br>
           <span style="color:${LC.textDim};font-size:9px;">
             Shields down (🛡️ → 0${lowered ? `, will restore to ${lowered.value}/${lowered.max} on decloak` : ""}).
             Cannot attack or be targeted while cloaked.<br>
@@ -19343,12 +19525,23 @@ export async function applyCloakEngage(shipActor, shipToken, { announce = true }
  * @param {Token}   shipToken          - The ship's canvas Token placeable
  * @param {object}  [options]
  * @param {boolean} [options.announce] - Post the CLOAKING DEVICE DISENGAGED chat card
+ * @param {boolean} [options.squad]    - Every other cloaked member of the squadron
+ *   decloaks with it, a beat behind (see applyCloakEngage).
  */
-export async function applyCloakDeactivateForOfficer(shipActor, shipToken, { announce = true } = {}) {
+export async function applyCloakDeactivateForOfficer(shipActor, shipToken, { announce = true, squad = true } = {}) {
+  if (!squad) return _cloakDisengageOne(shipActor, shipToken, { announce });
+  const want = t => _isTokenCloaked(t);
+  const followers = squadPeerTokens(shipToken).filter(want).map(t => t.name);
+  await runForSquad(shipToken, (tok, { follower }) => _cloakDisengageOne(tok.actor, tok, {
+    announce: announce && !follower, silent: follower, followers: follower ? [] : followers,
+  }), { want });
+}
+
+async function _cloakDisengageOne(shipActor, shipToken, { announce = true, silent = false, followers = [] } = {}) {
   const LC   = getLcTokens();
   const wait = (ms) => new Promise(r => setTimeout(r, ms));
 
-  try {
+  if (!silent) try {
     const path = game.settings.get("sta2e-toolkit", "sndDecloak");
     if (path) AudioHelper.play({ src: path, volume: 0.8, autoplay: true, loop: false }, true);
   } catch {}
@@ -19378,7 +19571,7 @@ export async function applyCloakDeactivateForOfficer(shipActor, shipToken, { ann
     ChatMessage.create({
       content: lcarsCard("👁 CLOAKING DEVICE DISENGAGED", "#aa44ff", `
         <div style="font-size:11px;color:${LC.text};font-family:${LC.font};">
-          <strong>${shipToken.name}</strong> has decloaked.<br>
+          <strong>${shipToken.name}</strong> has decloaked.${_squadronCloakLine(followers, "decloaked")}<br>
           <span style="color:${LC.textDim};font-size:9px;">${restored
             ? `Shields restored to 🛡️ ${restored.value}/${restored.max}.`
             : "Shields remain lowered — raise them when ready."}</span>
@@ -23471,6 +23664,16 @@ function _onRenderChatMessageHTML(message, html) {
           }
           // Consume Reserve Power — Regen Shields spends it
           await CombatHUD.clearReservePower(actor);
+
+          // A squadron shares the regeneration: lowest shields first, the
+          // excess spilling to the next lowest (squadShieldPlan).
+          const squadShips = tok ? [tok, ...squadPeerTokens(tok)] : [];
+          if (squadShips.length > 1) {
+            await _applySquadShieldRegen(squadShips, restore, { spend, spendLabel });
+            game.sta2eToolkit?.combatHud?._refresh?.();
+            return;
+          }
+
           await actor.update({ "system.shields.value": newVal });
           ChatMessage.create({
             content: lcarsCard("🛡️ SHIELDS REGENERATED", LC.green, `

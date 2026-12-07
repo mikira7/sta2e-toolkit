@@ -30,7 +30,7 @@ import {
 } from "../warp-stretch-vfx.js";
 import { isSceneHeadingLocked, isSceneAtWarp } from "../scene-warp.js";
 import { getSquadMembers, squadKindOf } from "../squad.js";
-import { squadFollowPlan } from "../squad-data.js";
+import { squadFollowPlan, FOLLOW_STEP_MS } from "../squad-data.js";
 
 /**
  * Drop `rotation` from a movement update while the scene holds a formation
@@ -953,6 +953,30 @@ export async function runShipWarpArrival(tok, heading, opts = {}) {
  *   traits below — it can arrive from a player over a socket.
  */
 export async function runWarpFleeCard(payload, opts = {}) {
+  // A squadron leaves together: every other living member jumps out from where
+  // it stands, FOLLOW_STEP_MS apart, each to its own nearest edge.
+  const tok = getCardShipToken(payload);
+  let others = [];
+  try {
+    if (tok && squadKindOf(tok.actor) === "ship") {
+      others = getSquadMembers(tok.document).filter(d => d.id !== tok.document.id)
+        .map(d => canvas.tokens?.get(d.id)).filter(Boolean);
+    }
+  } catch (err) {
+    console.warn("STA2e Toolkit | squadron flee skipped:", err);
+  }
+  const runs = [_runWarpFlee(payload, opts)];
+  others.forEach((o, i) => {
+    runs.push((async () => {
+      await new Promise(r => setTimeout(r, (i + 1) * FOLLOW_STEP_MS));
+      if (!canvas.tokens?.get(o.id)) return;
+      await _runWarpFlee({ ...payload, tokenId: o.id }, { ...opts, follower: true });
+    })().catch(err => console.warn("STA2e Toolkit | squadron member flee failed:", err)));
+  });
+  await Promise.all(runs);
+}
+
+async function _runWarpFlee(payload, opts = {}) {
   const tok = getCardShipToken(payload);
 
   // Timeships leave through a rift rather than a warp flash — a much longer
@@ -1043,7 +1067,8 @@ export async function runWarpFleeCard(payload, opts = {}) {
       heading: vec.heading,
       x: flashPoint.x,
       y: flashPoint.y,
-      soundKey: "sndWarpEngage",
+      // A follower jumps in silence: one warp sound for the squadron.
+      soundKey: opts.follower ? null : "sndWarpEngage",
       styleId: style.id,
     });
     // Corridor runs off the edge of the map — the ship is leaving, not arriving.

@@ -687,6 +687,24 @@
 .sta2e-sw .sw-token-badge.is-linked   { color: var(--sw-green); }
 .sta2e-sw .sw-token-badge.is-wildcard { color: var(--sw-yellow); }
 
+/* Squad / Cloak presets on a queue row: an outlined key that fills when on. */
+.sta2e-sw .sw-row-toggle {
+  flex: 0 0 auto;
+  padding: 1px 5px;
+  border: 1px solid var(--sw-border);
+  border-radius: 3px;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: var(--sw-text-dim);
+  cursor: pointer;
+  user-select: none;
+}
+
+.sta2e-sw .sw-row-toggle:hover   { color: var(--sw-primary); border-color: var(--sw-primary); }
+.sta2e-sw .sw-row-toggle.is-on   { background: var(--sw-primary); border-color: var(--sw-primary); color: var(--sw-bg); }
+.sta2e-sw .sw-row-toggle.is-dim  { opacity: 0.45; }
+
 .sta2e-sw .sw-quantity-ctrl {
   display: flex;
   align-items: center;

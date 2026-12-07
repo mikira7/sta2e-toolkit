@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Token Maker baked frames</title>
+<style>
+  body { background: #2a2d33; color: #ddd; font: 13px sans-serif; margin: 16px; }
+  #grid { display: flex; flex-wrap: wrap; gap: 18px; }
+  figure { margin: 0; text-align: center; }
+  canvas { width: 200px; height: 200px; display: block; }
+</style>
+</head>
+<body>
+<p>Every built-in baked frame over a stand-in portrait, at 512 px drawn at 200. Serve from the module root.</p>
+<div id="grid"></div>
+<script type="module">
+import { BAKED_FRAMES, drawBakedFrame } from "../scripts/token-frames.js";
+import { VECTOR_EMBLEMS, drawEmblem } from "../scripts/token-emblems.js";
+import { emblemDisc } from "../scripts/token-maker-compose.js";
+
+const S = 512;
+for (const [id, f] of Object.entries(BAKED_FRAMES)) {
+  const cv = document.createElement("canvas");
+  cv.width = cv.height = S;
+  const ctx = cv.getContext("2d");
+  // Stand-in portrait, clipped to the frame's opening.
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(S / 2, S / 2, f.opening * S / 2 + 1, 0, Math.PI * 2);
+  ctx.clip();
+  const g = ctx.createLinearGradient(0, 0, S, S);
+  g.addColorStop(0, "#6d8fb0");
+  g.addColorStop(1, "#d9b38c");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, S, S);
+  ctx.restore();
+  drawBakedFrame(ctx, S, id, f.color ?? "#9c0000");
+  const fig = document.createElement("figure");
+  fig.append(cv, Object.assign(document.createElement("figcaption"), { textContent: `${f.name} (${id})` }));
+  document.getElementById("grid").append(fig);
+}
+
+// The vector emblems: large, then stamped on a token where the maker puts them.
+for (const id of VECTOR_EMBLEMS) {
+  const cv = document.createElement("canvas");
+  cv.width = cv.height = S;
+  const ctx = cv.getContext("2d");
+  drawEmblem(ctx, S / 2, S / 2, S * 0.45, { id });
+  const tk = document.createElement("canvas");
+  tk.width = tk.height = S;
+  const t = tk.getContext("2d");
+  t.save(); t.beginPath(); t.arc(S / 2, S / 2, 0.8 * S / 2 + 1, 0, Math.PI * 2); t.clip();
+  t.fillStyle = "#8a7a6a"; t.fillRect(0, 0, S, S); t.restore();
+  drawBakedFrame(t, S, "klingon", BAKED_FRAMES.klingon.color);
+  const d = emblemDisc(S, BAKED_FRAMES.klingon.emblem);
+  drawEmblem(t, d.cx, d.cy, d.r, { id });
+  for (const [c, label] of [[cv, `emblem ${id}`], [tk, `${id} on a token`]]) {
+    const fig = document.createElement("figure");
+    fig.append(c, Object.assign(document.createElement("figcaption"), { textContent: label }));
+    document.getElementById("grid").append(fig);
+  }
+}
+</script>
+</body>
+</html>

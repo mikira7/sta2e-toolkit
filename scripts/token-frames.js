@@ -32,6 +32,14 @@ export const BAKED_FRAMES = {
   uniform:   { name: "Duty Uniform",    opening: 0.85, pips: { dist: 0.92, scale: 0.85 }, emblem: { dist: 0.9, r: 0.18 } },
   klingon:   { name: "Klingon Carved Stone", opening: 0.8, pips: { dist: 0.875, scale: 0.75 }, emblem: { dist: 0.865, r: 0.15 }, color: "#5c4740" },
   romulan:   { name: "Romulan Crescent",     opening: 0.905, pips: { dist: 0.955, scale: 0.7 }, emblem: { dist: 0.93, r: 0.16 }, color: "#2c6e4f" },
+  cardassian: { name: "Cardassian Ridges",   opening: 0.85, pips: { dist: 0.92, scale: 0.85 }, emblem: { dist: 0.9, r: 0.18 }, color: "#7a5a3a" },
+  borg:      { name: "Borg Plating",         opening: 0.85, pips: { dist: 0.92, scale: 0.85 }, emblem: { dist: 0.9, r: 0.18 }, color: "#3fd068" },
+  holodeck:  { name: "Holodeck Grid",        opening: 0.85, pips: { dist: 0.92, scale: 0.85 }, emblem: { dist: 0.9, r: 0.18 }, color: "#f0c419" },
+  braid:     { name: "Command Braid",        opening: 0.85, pips: { dist: 0.92, scale: 0.85 }, emblem: { dist: 0.9, r: 0.18 }, color: "#8e1b1b" },
+  bajoran:   { name: "Bajoran Beads",        opening: 0.875, pips: { dist: 0.94, scale: 0.8 }, emblem: { dist: 0.91, r: 0.17 }, color: "#b0763a" },
+  latinum:   { name: "Gold-Pressed Latinum", opening: 0.85, pips: { dist: 0.93, scale: 0.85 }, emblem: { dist: 0.9, r: 0.18 }, color: "#d9b23a" },
+  klingonTrefoil: { name: "Klingon Trefoil", opening: 0.85, pips: { dist: 0.91, scale: 0.8 }, emblem: { dist: 0.9, r: 0.17 }, color: "#8c1a12" },
+  batleth:   { name: "Bat'leth",             opening: 0.85, pips: { dist: 0.91, scale: 0.8 }, emblem: { dist: 0.9, r: 0.17 }, color: "#a7adb5" },
 };
 
 // ── Colour ───────────────────────────────────────────────────────────────────
@@ -500,6 +508,421 @@ const DRAW = {
     for (let i = 0; i <= 12; i++) {
       const a = (i * 15) * Math.PI / 180;   // 0 = 3 o'clock, sweeping down to 9
       sparkle(ctx, c + Math.cos(a) * rMid, c + Math.sin(a) * rMid, sz);
+    }
+    ctx.restore();
+  },
+  /**
+   * Cardassian: a heavy bevelled band cut by V-notches from the outer edge,
+   * each plate between them carrying a raised ridge, over a thin amber light
+   * strip at the inner edge.
+   */
+  cardassian(ctx, c, h, color) {
+    keyline(ctx, c, h, 0.845, 0.995, shade(color, -0.85));
+    band(ctx, c, h, 0.872, 0.985, color);
+    // Amber light strip along the inner edge.
+    ctx.save();
+    annulus(ctx, c, 0.857 * h, 0.866 * h);
+    ctx.fillStyle = "#f0b048";
+    ctx.shadowColor = "rgba(255,170,60,0.9)";
+    ctx.shadowBlur = h * 0.02;
+    ctx.fill();
+    ctx.restore();
+    const N = 16;
+    ctx.save();
+    ctx.translate(c, c);
+    for (let i = 0; i < N; i++) {
+      const a = (i / N) * TAU - Math.PI / 2;
+      // The notch: a dark wedge biting in from the outer edge.
+      const half = 0.07;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a - half) * 0.99 * h, Math.sin(a - half) * 0.99 * h);
+      ctx.lineTo(Math.cos(a) * 0.9 * h, Math.sin(a) * 0.9 * h);
+      ctx.lineTo(Math.cos(a + half) * 0.99 * h, Math.sin(a + half) * 0.99 * h);
+      ctx.closePath();
+      ctx.fillStyle = shade(color, -0.78);
+      ctx.fill();
+      // Its lit edge, on the side facing the light.
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a + half) * 0.985 * h, Math.sin(a + half) * 0.985 * h);
+      ctx.lineTo(Math.cos(a) * 0.9 * h, Math.sin(a) * 0.9 * h);
+      ctx.lineWidth = Math.max(1, h * 0.006);
+      ctx.strokeStyle = shade(color, 0.35);
+      ctx.globalAlpha = 0.7;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      // The plate's ridge, midway to the next notch.
+      const m = a + Math.PI / N;
+      ctx.beginPath();
+      ctx.arc(0, 0, 0.935 * h, m - 0.1, m + 0.1);
+      ctx.lineWidth = h * 0.022;
+      ctx.lineCap = "round";
+      ctx.strokeStyle = shade(color, -0.55);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, 0, 0.93 * h, m - 0.09, m + 0.09);
+      ctx.lineWidth = h * 0.009;
+      ctx.strokeStyle = shade(color, 0.5);
+      ctx.stroke();
+    }
+    ctx.restore();
+  },
+  /**
+   * Borg: dark gunmetal plates at uneven depths, with glowing circuit traces
+   * that run round the ring and jog in and out at right angles. Seeded, so a
+   * re-saved token keeps the same plating.
+   */
+  borg(ctx, c, h, color) {
+    keyline(ctx, c, h, 0.845, 0.995, "#050607");
+    band(ctx, c, h, 0.858, 0.985, "#2b2f33", 0.6);
+    let k = 0;
+    const rnd = () => _hash(k++, 5, 7471);
+    ctx.save();
+    ctx.translate(c, c);
+    // Plates: angular sectors at slightly different radii.
+    let a = -Math.PI / 2;
+    while (a < TAU - Math.PI / 2 - 0.05) {
+      const span = Math.min(0.18 + rnd() * 0.35, TAU - Math.PI / 2 - a);
+      const r0 = (0.866 + rnd() * 0.02) * h, r1 = (0.95 + rnd() * 0.03) * h;
+      ctx.beginPath();
+      ctx.arc(0, 0, r1, a + 0.012, a + span - 0.012);
+      ctx.arc(0, 0, r0, a + span - 0.012, a + 0.012, true);
+      ctx.closePath();
+      const tone = 0x2e + Math.floor(rnd() * 0x22);
+      const t = tone.toString(16).padStart(2, "0");
+      ctx.fillStyle = `#${t}${t}${(tone + 6).toString(16).padStart(2, "0")}`;
+      ctx.fill();
+      ctx.lineWidth = Math.max(1, h * 0.004);
+      ctx.strokeStyle = "rgba(0,0,0,0.8)";
+      ctx.stroke();
+      a += span;
+    }
+    // Circuit traces.
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = h * 0.025;
+    ctx.lineWidth = Math.max(1, h * 0.009);
+    ctx.lineCap = "square";
+    for (let i = 0; i < 12; i++) {
+      const s = rnd() * TAU, len = 0.15 + rnd() * 0.35;
+      const rA = (0.885 + rnd() * 0.07) * h, rB = (0.885 + rnd() * 0.07) * h;
+      const mid = s + len * (0.3 + rnd() * 0.4);
+      ctx.beginPath();
+      ctx.arc(0, 0, rA, s, mid);
+      ctx.lineTo(Math.cos(mid) * rB, Math.sin(mid) * rB);
+      ctx.arc(0, 0, rB, mid, s + len);
+      ctx.stroke();
+      // Nodes at both ends.
+      for (const [r, t] of [[rA, s], [rB, s + len]]) {
+        ctx.beginPath();
+        ctx.arc(Math.cos(t) * r, Math.sin(t) * r, h * 0.009, 0, TAU);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  },
+  /** Holodeck: the empty holodeck's glowing grid on black. */
+  holodeck(ctx, c, h, color) {
+    keyline(ctx, c, h, 0.845, 0.995, "#020203");
+    ctx.save();
+    annulus(ctx, c, 0.858 * h, 0.988 * h);
+    ctx.clip();
+    ctx.translate(c, c);
+    ctx.strokeStyle = color;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = h * 0.015;
+    ctx.lineWidth = Math.max(1, h * 0.005);
+    ctx.globalAlpha = 0.85;
+    for (const r of [0.902, 0.946]) {
+      ctx.beginPath();
+      ctx.arc(0, 0, r * h, 0, TAU);
+      ctx.stroke();
+    }
+    for (let i = 0; i < 48; i++) {
+      const t = (i / 48) * TAU;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(t) * 0.858 * h, Math.sin(t) * 0.858 * h);
+      ctx.lineTo(Math.cos(t) * 0.988 * h, Math.sin(t) * 0.988 * h);
+      ctx.stroke();
+    }
+    ctx.restore();
+    // Bright rims inside and out.
+    ctx.save();
+    ctx.strokeStyle = shade(color, 0.4);
+    ctx.shadowColor = color;
+    ctx.shadowBlur = h * 0.02;
+    ctx.lineWidth = Math.max(1, h * 0.008);
+    for (const r of [0.86, 0.985]) {
+      ctx.beginPath();
+      ctx.arc(c, c, r * h, 0, TAU);
+      ctx.stroke();
+    }
+    ctx.restore();
+  },
+  /**
+   * Command Braid: a tunic-coloured band carrying two runs of gold sleeve
+   * braid. The braid is always gold, so the colour picks the division.
+   */
+  braid(ctx, c, h, color) {
+    keyline(ctx, c, h, 0.845, 0.99);
+    band(ctx, c, h, 0.86, 0.975, color, 0.7);
+    for (const [r0, r1] of [[0.893, 0.904], [0.934, 0.945]]) {
+      keyline(ctx, c, h, r0 - 0.003, r1 + 0.003, "rgba(20,10,0,0.85)");
+      annulus(ctx, c, r0 * h, r1 * h);
+      const g = ctx.createLinearGradient(0, c - h, 0, c + h);
+      g.addColorStop(0, "#fff0a8");
+      g.addColorStop(0.5, "#c9a227");
+      g.addColorStop(1, "#8a6a12");
+      ctx.fillStyle = g;
+      ctx.fill();
+      // The weave: short diagonal ticks all the way round.
+      ctx.save();
+      annulus(ctx, c, r0 * h, r1 * h);
+      ctx.clip();
+      ctx.translate(c, c);
+      ctx.strokeStyle = "rgba(70,48,0,0.75)";
+      ctx.lineWidth = Math.max(1, h * 0.004);
+      const n = Math.round(TAU * r1 / 0.009);
+      for (let i = 0; i < n; i++) {
+        const t = (i / n) * TAU, dt = 0.007;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(t) * r0 * h, Math.sin(t) * r0 * h);
+        ctx.lineTo(Math.cos(t + dt) * r1 * h, Math.sin(t + dt) * r1 * h);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  },
+  /**
+   * Bajoran: a ring of polished beads, large and small alternating, strung on
+   * a fine chain over a thin dark band.
+   */
+  bajoran(ctx, c, h, color) {
+    keyline(ctx, c, h, 0.87, 0.992, shade(color, -0.85));
+    band(ctx, c, h, 0.876, 0.886, shade(color, 0.15), 0.6);
+    band(ctx, c, h, 0.893, 0.986, shade(color, -0.62), 0.5);
+    ctx.save();
+    ctx.translate(c, c);
+    const R = 0.94 * h;
+    // The chain under the beads.
+    ctx.beginPath();
+    ctx.arc(0, 0, R, 0, TAU);
+    ctx.lineWidth = Math.max(1, h * 0.008);
+    ctx.strokeStyle = shade(color, -0.3);
+    ctx.stroke();
+    const N = 36;
+    for (let i = 0; i < N; i++) {
+      const t = (i / N) * TAU;
+      const r = (i % 2 ? 0.03 : 0.045) * h;
+      const x = Math.cos(t) * R, y = Math.sin(t) * R;
+      const g = ctx.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.1, x, y, r);
+      g.addColorStop(0, shade(color, 0.75));
+      g.addColorStop(0.35, shade(color, 0.15));
+      g.addColorStop(1, shade(color, -0.6));
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, TAU);
+      ctx.fillStyle = g;
+      ctx.shadowColor = "rgba(0,0,0,0.7)";
+      ctx.shadowBlur = h * 0.008;
+      ctx.shadowOffsetY = h * 0.004;
+      ctx.fill();
+    }
+    ctx.restore();
+  },
+  /** Ferengi: a ring of gold-pressed latinum bars laid end to end. */
+  latinum(ctx, c, h, color) {
+    keyline(ctx, c, h, 0.845, 0.99, "#0c0904");
+    ctx.save();
+    ctx.translate(c, c);
+    const N = 30, R = 0.92 * h;
+    const len = TAU * R / N * 0.9, w = 0.11 * h;
+    for (let i = 0; i < N; i++) {
+      ctx.save();
+      ctx.rotate((i / N) * TAU);
+      ctx.translate(R, 0);
+      ctx.rotate(Math.PI / 2);
+      // Lit by the bar's place round the ring, so the top of the ring shines.
+      const up = -Math.sin((i / N) * TAU);
+      const g = ctx.createLinearGradient(0, -w / 2, 0, w / 2);
+      g.addColorStop(0, shade(color, 0.55 + up * 0.15));
+      g.addColorStop(0.45, shade(color, 0.05 + up * 0.15));
+      g.addColorStop(1, shade(color, -0.5));
+      ctx.beginPath();
+      ctx.roundRect(-len / 2, -w / 2, len, w, w * 0.18);
+      ctx.fillStyle = g;
+      ctx.fill();
+      ctx.lineWidth = Math.max(1, h * 0.004);
+      ctx.strokeStyle = shade(color, -0.7);
+      ctx.stroke();
+      // A raised face on the ingot.
+      ctx.beginPath();
+      ctx.roundRect(-len * 0.32, -w * 0.28, len * 0.64, w * 0.56, w * 0.1);
+      ctx.strokeStyle = shade(color, 0.5);
+      ctx.globalAlpha = 0.6;
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.restore();
+  },
+  /**
+   * Klingon Trefoil: a dark iron band riveted round, a blood-coloured inner
+   * line, and the Empire's three hooked blades breaking out past its edge —
+   * one at the foot, two at the upper corners, clear of the pips and emblem.
+   */
+  klingonTrefoil(ctx, c, h, color) {
+    const iron = "#2c2523";
+    keyline(ctx, c, h, 0.84, 0.94, "#080505");
+    band(ctx, c, h, 0.872, 0.93, iron, 0.9);
+    band(ctx, c, h, 0.853, 0.869, color, 0.8);
+    ctx.save();
+    ctx.translate(c, c);
+    const P = (r, t) => [Math.cos(t) * r * h, Math.sin(t) * r * h];
+    // Rivets, skipping the blades.
+    for (let i = 0; i < 30; i++) {
+      const t = (i / 30) * TAU;
+      if ([90, -30, -150].some(d => Math.abs(((t * 180 / Math.PI - d + 540) % 360) - 180) < 22)) continue;
+      const [x, y] = P(0.901, t), r = 0.01 * h;
+      const g = ctx.createRadialGradient(x - r * 0.4, y - r * 0.4, 0, x, y, r);
+      g.addColorStop(0, "#9a8f88");
+      g.addColorStop(1, "#1a1412");
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, TAU);
+      ctx.fillStyle = g;
+      ctx.fill();
+    }
+    // The blades: [r, Δθ] in radians round each blade's axis. Asymmetric, so
+    // each one hooks the same way round the ring, as on the emblem.
+    const blade = [[0.86, -0.3], [0.925, -0.28], [0.972, -0.19], [0.999, 0.12], [0.952, 0.03], [0.935, 0.2], [0.86, 0.26]];
+    for (const deg of [90, -30, -150]) {
+      const a = deg * Math.PI / 180;
+      ctx.beginPath();
+      blade.forEach(([r, d], i) => ctx[i ? "lineTo" : "moveTo"](...P(r, a + d)));
+      ctx.closePath();
+      const [x0, y0] = P(0.86, a), [x1, y1] = P(1, a);
+      const g = ctx.createLinearGradient(x0, y0, x1, y1);
+      g.addColorStop(0, shade(color, -0.55));
+      g.addColorStop(0.5, shade(color, 0.05));
+      g.addColorStop(1, shade(color, 0.45));
+      ctx.fillStyle = g;
+      ctx.shadowColor = "rgba(0,0,0,0.8)";
+      ctx.shadowBlur = h * 0.012;
+      ctx.fill();
+      ctx.shadowColor = "transparent";
+      ctx.lineWidth = Math.max(1, h * 0.005);
+      ctx.strokeStyle = "#0a0505";
+      ctx.stroke();
+      // A steel edge along the blade's leading side, and its central ridge.
+      ctx.beginPath();
+      ctx.moveTo(...P(0.927, a - 0.27));
+      ctx.lineTo(...P(0.972, a - 0.18));
+      ctx.lineTo(...P(0.996, a + 0.105));
+      ctx.lineWidth = Math.max(1, h * 0.006);
+      ctx.strokeStyle = "#d9dde2";
+      ctx.globalAlpha = 0.85;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(...P(0.875, a));
+      ctx.lineTo(...P(0.97, a + 0.04));
+      ctx.lineWidth = Math.max(1, h * 0.004);
+      ctx.strokeStyle = shade(color, 0.55);
+      ctx.globalAlpha = 0.6;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+    ctx.restore();
+  },
+  /**
+   * Bat'leth: two crescent blades make the ring, each ending in back-swept
+   * horns, with leather-wrapped grips joining them at 3 and 9 o'clock. The
+   * colour is the blade metal.
+   */
+  batleth(ctx, c, h, color) {
+    keyline(ctx, c, h, 0.845, 0.874, "#0a0807");
+    ctx.save();
+    ctx.translate(c, c);
+    const P = (r, t) => [Math.cos(t) * r * h, Math.sin(t) * r * h];
+    const GAP = 0.3;
+    // Grips first, so the blades' horns lie over them.
+    for (const mid of [0, Math.PI]) {
+      ctx.beginPath();
+      ctx.arc(0, 0, 0.935 * h, mid - GAP - 0.05, mid + GAP + 0.05);
+      ctx.arc(0, 0, 0.872 * h, mid + GAP + 0.05, mid - GAP - 0.05, true);
+      ctx.closePath();
+      ctx.fillStyle = "#3b2619";
+      ctx.fill();
+      ctx.save();
+      ctx.clip();
+      ctx.strokeStyle = "#1a0f08";
+      ctx.lineWidth = Math.max(1, h * 0.007);
+      for (let i = -8; i <= 8; i++) {
+        const t = mid + i * 0.04;
+        ctx.beginPath();
+        ctx.moveTo(...P(0.87, t - 0.02));
+        ctx.lineTo(...P(0.94, t + 0.02));
+        ctx.stroke();
+      }
+      ctx.strokeStyle = "rgba(255,210,160,0.25)";
+      ctx.lineWidth = Math.max(1, h * 0.003);
+      for (let i = -8; i <= 8; i++) {
+        const t = mid + i * 0.04 + 0.012;
+        ctx.beginPath();
+        ctx.moveTo(...P(0.875, t - 0.02));
+        ctx.lineTo(...P(0.93, t + 0.02));
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    // The blades. The outer edge carries a few teeth near the middle of each.
+    const outer = (t, mid) => {
+      const d = t - mid;
+      const tooth = Math.abs(d) < 0.42 ? Math.max(0, 1 - Math.abs(((d / 0.14) % 1 + 1.5) % 1 - 0.5) * 4) * 0.03 : 0;
+      return 0.952 + tooth;
+    };
+    for (const [a0, a1] of [[GAP, Math.PI - GAP], [Math.PI + GAP, TAU - GAP]]) {
+      const mid = (a0 + a1) / 2;
+      ctx.beginPath();
+      ctx.moveTo(...P(0.872, a0));
+      ctx.arc(0, 0, 0.872 * h, a0, a1);
+      ctx.lineTo(...P(0.998, a1 + 0.1));           // horn, swept back over the grip
+      ctx.lineTo(...P(0.945, a1 - 0.07));
+      for (let k = 1; k < 160; k++) {
+        const t = a1 - 0.07 - (a1 - a0 - 0.14) * (k / 160);
+        ctx.lineTo(...P(outer(t, mid), t));
+      }
+      ctx.lineTo(...P(0.945, a0 + 0.07));
+      ctx.lineTo(...P(0.998, a0 - 0.1));
+      ctx.closePath();
+      const g = ctx.createRadialGradient(0, 0, 0.872 * h, 0, 0, h);
+      g.addColorStop(0, shade(color, -0.5));
+      g.addColorStop(0.35, shade(color, 0.1));
+      g.addColorStop(0.75, shade(color, 0.45));
+      g.addColorStop(1, shade(color, -0.2));
+      ctx.fillStyle = g;
+      ctx.shadowColor = "rgba(0,0,0,0.75)";
+      ctx.shadowBlur = h * 0.012;
+      ctx.fill();
+      ctx.shadowColor = "transparent";
+      // Top-left light across the steel.
+      const hl = ctx.createLinearGradient(0, -h, 0, h);
+      hl.addColorStop(0, "rgba(255,255,255,0.22)");
+      hl.addColorStop(0.5, "rgba(255,255,255,0)");
+      hl.addColorStop(1, "rgba(0,0,0,0.2)");
+      ctx.fillStyle = hl;
+      ctx.fill();
+      ctx.lineWidth = Math.max(1, h * 0.005);
+      ctx.strokeStyle = shade(color, -0.8);
+      ctx.stroke();
+      // The fuller: a groove down the blade.
+      ctx.beginPath();
+      ctx.arc(0, 0, 0.905 * h, a0 + 0.12, a1 - 0.12);
+      ctx.lineWidth = Math.max(1, h * 0.007);
+      ctx.strokeStyle = shade(color, -0.45);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, 0, 0.91 * h, a0 + 0.12, a1 - 0.12);
+      ctx.lineWidth = Math.max(1, h * 0.003);
+      ctx.strokeStyle = shade(color, 0.6);
+      ctx.stroke();
     }
     ctx.restore();
   },
