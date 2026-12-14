@@ -119,6 +119,17 @@ export function showOffBonusMomentum(source, passed) {
   return passed && source?.showOffSelected ? 2 : 0;
 }
 
+/**
+ * Theory into Practice: +2 bonus Momentum on a successful task that used
+ * Testing a Theory. Summed beside showOffBonusMomentum at every site that
+ * totals bonus Momentum, so the two cannot drift.
+ */
+export function theoryIntoPracticeBonusMomentum(source, passed) {
+  // Testing a Theory belongs to the main task roller, never an assist.
+  return passed && !source?.isAssistRoll
+    && source?.testingTheorySelected && source?.hasTheoryIntoPractice ? 2 : 0;
+}
+
 function normalizeTalentName(value) {
   return String(value ?? "")
     .trim()
@@ -2144,6 +2155,16 @@ function buildDialogContent(state, actorSystems = {}, actorDepts = {}, actor = n
                 ${state.showOffSource ?? "Show-Off"} - +1 Difficulty, +2 bonus Momentum on success
               </span>
             </label>` : ""}
+            ${state.hasTestingTheory && !state.isAssistRoll ? `
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+              <input id="has-testing-theory" type="checkbox"
+                ${state.testingTheorySelected ? "checked" : ""}
+                style="accent-color:${LC.secondary};" />
+              <span style="font-size:10px;color:${LC.textDim};font-family:${LC.font};
+                text-transform:uppercase;letter-spacing:0.06em;">
+                ${state.testingTheorySource ?? "Testing a Theory"} - free extra d20, reroll one d20${state.hasTheoryIntoPractice ? `, +2 bonus Momentum on success (${state.theoryIntoPracticeSource ?? "Theory into Practice"})` : ""}
+              </span>
+            </label>` : ""}
             ${state.hasFlightController && !state.isAssistRoll && !state.groundMode && (officerDiscKey === "engineering" || state.flightControllerActive || state._flightControllerBaseDisc === "engineering") ? `
             <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
               <input id="has-flight-controller" type="checkbox"
@@ -3054,6 +3075,7 @@ function buildDialogContent(state, actorSystems = {}, actorDepts = {}, actor = n
       const src = {
         talent: state.talentRerollSource,
         advisor: state.advisorRerollSource,
+        testingTheory: state.testingTheorySource ?? "Testing a Theory",
         system: state.systemRerollSource,
         shipTalent: state.shipTalentRerollSource
       }[armed];
@@ -3204,6 +3226,8 @@ function buildDialogContent(state, actorSystems = {}, actorDepts = {}, actor = n
           state.hasTalentReroll, state.talentRerollUsed),
         mkTalent("advisor", state.advisorRerollSource ?? "Advisor",
           state.hasAdvisorReroll, state.advisorRerollUsed),
+        mkTalent("testingTheory", state.testingTheorySource ?? "Testing a Theory",
+          state.testingTheorySelected, state.testingTheoryRerollUsed),
         mkTalent("system", state.systemRerollSource ?? "System Talent",
           state.hasSystemReroll, state.systemRerollUsed),
         mkTalent("shipTalent", state.shipTalentRerollSource ?? "Ship Talent",
@@ -3489,12 +3513,14 @@ function buildChatCard(actorName, state) {
         state.detRerollUsed ? "Determination (reroll)" : null,
         state.talentRerollUsed ? (state.talentRerollSource ?? "Talent Reroll") : null,
         state.advisorRerollUsed ? (state.advisorRerollSource ?? "Advisor") : null,
+        state.testingTheoryRerollUsed ? (state.testingTheorySource ?? "Testing a Theory") : null,
         state.systemRerollUsed ? (state.systemRerollSource ?? "System Talent Reroll") : null,
         state.techExpertiseUsed ? (state.techExpertiseSource ?? "Technical Expertise") : null,
         state.proceduralUsed ? "Procedural Compliance (auto-success)" : null,
         state.hasAutoSuccessTrade ? "Auto-Success Trade (−1 die, +1 success)" : null,
         state.persistentUsed ? "Persistent (+1 success, +1 complication)" : null,
         state.showOffSelected ? `${state.showOffSource ?? "Show-Off"} (+1 Difficulty, +2 bonus Momentum on success)` : null,
+        state.testingTheorySelected ? `${state.testingTheorySource ?? "Testing a Theory"} (free d20, one reroll${state.hasTheoryIntoPractice ? ", +2 bonus Momentum on success" : ""})` : null,
         (state.extraActionDifficulty > 0) ? "Extra Major Action (+1 Difficulty)" : null,
         state.meticulousUsed ? `${state.meticulousSource ?? "Meticulous"} (die set to 1, +1 interval)` : null,
         state.percussiveMaintenanceUsed ? `${state.percussiveMaintenanceSource ?? "Percussive Maintenance"} (+1 Threat, Daring for Control, -1 interval on success)` : null,
@@ -3687,6 +3713,7 @@ function _buildPlayerRollCardHtml(rollData) {
     pendingAssists,
     hasTalentReroll, talentRerollUsed, talentRerollSource,
     hasAdvisorReroll, advisorRerollUsed, advisorRerollSource,
+    testingTheorySelected, testingTheoryRerollUsed, testingTheorySource,
     hasSystemReroll, systemRerollUsed, systemRerollSource,
     hasShipTalentReroll, shipTalentRerollUsed, shipTalentRerollSource,
     detRerollUsed, genericRerollUsed,
@@ -3887,7 +3914,7 @@ function _buildPlayerRollCardHtml(rollData) {
       : ((_spent.momentum ?? 0) > 0 || (_spent.threat ?? 0) > 0 || (_spent.personalThreat ?? 0) > 0);
   const talentRerollValid = hasTalentReroll && (!interactiveActive || spentResources);
   const anyRerollUsed = !!(
-    talentRerollUsed || advisorRerollUsed || systemRerollUsed || shipTalentRerollUsed
+    talentRerollUsed || advisorRerollUsed || testingTheoryRerollUsed || systemRerollUsed || shipTalentRerollUsed
     || detRerollUsed || genericRerollUsed || tsRerollUsed || csRerollUsed
     || techExpertiseUsed || chiefEngineerRerollUsed || adaptAndExcelRerollUsed
     || ((aimRerollsUsed ?? 0) > 0)
@@ -3911,6 +3938,7 @@ function _buildPlayerRollCardHtml(rollData) {
   const rerollButtons = makeYourOwnLuckUsed ? [] : [
     talentRerollValid && !talentRerollUsed ? { ability: "talent", label: talentRerollSource ?? "Bold / Cautious", labelShort: "Reroll a Die" } : null,
     hasAdvisorReroll && !advisorRerollUsed ? { ability: "advisor", label: advisorRerollSource ?? "Advisor", labelShort: "Reroll a Die" } : null,
+    testingTheorySelected && !testingTheoryRerollUsed ? { ability: "testingTheory", label: testingTheorySource ?? "Testing a Theory", labelShort: "Reroll a Die" } : null,
     hasSystemReroll && !systemRerollUsed ? { ability: "system", label: systemRerollSource ?? "System Talent", labelShort: "Reroll a Die" } : null,
     hasShipTalentReroll && !shipTalentRerollUsed ? { ability: "shipTalent", label: shipTalentRerollSource ?? "Ship Talent", labelShort: "Reroll a Die" } : null,
     !detRerollUsed ? { ability: "detReroll", label: "Spend Determination", labelShort: "Reroll Dice", cost: "Multiple dice" } : null,
@@ -4025,6 +4053,8 @@ function _buildPlayerRollCardHtml(rollData) {
           ? { tone: "note", text: `Persistent: +${persistentAutoSuccesses ?? 1} success, +${persistentAutoComplications ?? 1} complication` } : null,
         rollData.showOffSelected
           ? { tone: "note", text: `${rollData.showOffSource ?? "Show-Off"}: +1 Difficulty, +2 bonus Momentum on success` } : null,
+        rollData.testingTheorySelected
+          ? { tone: "note", text: `${rollData.testingTheorySource ?? "Testing a Theory"}: free d20, one reroll${rollData.hasTheoryIntoPractice ? `; ${rollData.theoryIntoPracticeSource ?? "Theory into Practice"}: +2 bonus Momentum on success` : ""}` } : null,
         rollData.meticulousUsed
           ? { tone: "note", text: `${rollData.meticulousSource ?? "Meticulous"}: one die set to 1, +1 interval` } : null,
         rollData.percussiveMaintenanceUsed
@@ -4207,6 +4237,12 @@ function _buildPlayerRollCardHtml(rollData) {
   <div style="padding:5px 10px;border-top:1px solid ${LC.borderDim};
     font-family:${LC.font};font-size:9px;color:${LC.secondary};letter-spacing:0.06em;text-transform:uppercase;">
     ${rollData.showOffSource ?? "Show-Off"}: +1 Difficulty, +2 bonus Momentum on success
+  </div>` : ""}
+
+  ${rollData.testingTheorySelected ? `
+  <div style="padding:5px 10px;border-top:1px solid ${LC.borderDim};
+    font-family:${LC.font};font-size:9px;color:${LC.secondary};letter-spacing:0.06em;text-transform:uppercase;">
+    ${rollData.testingTheorySource ?? "Testing a Theory"}: free d20, one reroll${rollData.hasTheoryIntoPractice ? ` · ${rollData.theoryIntoPracticeSource ?? "Theory into Practice"}: +2 bonus Momentum on success` : ""}
   </div>` : ""}
 
   ${rollData.meticulousUsed ? `
@@ -4725,6 +4761,12 @@ export async function openNpcRoller(actor, token, { hasTargetingSolution = false
   const _showOffTalent = _officerActorFull
     ? detectShowOffTalent(_officerActorFull)
     : { hasTalent: false, source: null };
+  const _testingTheoryTalent = _officerActorFull
+    ? detectNamedTalent(_officerActorFull, "Testing a Theory")
+    : { hasTalent: false, source: null };
+  const _theoryIntoPracticeTalent = _officerActorFull
+    ? detectNamedTalent(_officerActorFull, "Theory into Practice")
+    : { hasTalent: false, source: null };
   const _meticulousTalent = _officerActorFull
     ? detectNamedTalent(_officerActorFull, "Meticulous")
     : { hasTalent: false, source: null };
@@ -4874,6 +4916,16 @@ export async function openNpcRoller(actor, token, { hasTargetingSolution = false
     hasShowOff: _showOffTalent.hasTalent,
     showOffSource: _showOffTalent.source,
     showOffSelected: false,
+    // Testing a Theory: a free extra d20 and one d20 reroll when the task tests
+    // a theory (the player ticks it). Theory into Practice adds +2 bonus
+    // Momentum on success, only while Testing a Theory is in use.
+    hasTestingTheory: _testingTheoryTalent.hasTalent,
+    testingTheorySource: _testingTheoryTalent.source,
+    testingTheorySelected: false,
+    testingTheoryRerollUsed: false,
+    _freeDieFromTheory: false,
+    hasTheoryIntoPractice: _theoryIntoPracticeTalent.hasTalent,
+    theoryIntoPracticeSource: _theoryIntoPracticeTalent.source,
     extendedTaskContext,
     // A Region Logic Task Roll waiting on this roll (region-logic-behavior.js
     // resumes the flow from the confirmed card). Rebuilds spread rollData, so
@@ -5306,6 +5358,11 @@ export async function openNpcRoller(actor, token, { hasTargetingSolution = false
       hasShowOff: state.hasShowOff ?? false,
       showOffSource: state.showOffSource ?? null,
       showOffSelected: state.showOffSelected ?? false,
+      testingTheorySelected: !state.isAssistRoll && !!state.testingTheorySelected,
+      testingTheorySource: state.testingTheorySource ?? null,
+      testingTheoryRerollUsed: state.testingTheoryRerollUsed ?? false,
+      hasTheoryIntoPractice: state.hasTheoryIntoPractice ?? false,
+      theoryIntoPracticeSource: state.theoryIntoPracticeSource ?? null,
       extendedTaskContext: state.extendedTaskContext ?? null,
       regionLogicContext: state.regionLogicContext ?? null,
       squadRoll: state.squadRoll ?? null,
@@ -5529,7 +5586,7 @@ export async function openNpcRoller(actor, token, { hasTargetingSolution = false
                 passed: isHit,
                 actor: _speciesSubjectActor(),
               });
-              const _hitShowOffBonus = showOffBonusMomentum(state, isHit);
+              const _hitShowOffBonus = (showOffBonusMomentum(state, isHit) + theoryIntoPracticeBonusMomentum(state, isHit));
               const _hitCallOutTargetsBonus = callOutTargetsBonusMomentum(state, isHit);
               const _hitPlanOfActionBonus = isHit ? planOfActionBonusMomentum(state.appliedTraitEffects ?? [], state.officer ? game.actors.get(state.officer.id) : actor) : 0;
               const _hitFlightControllerBonus = flightControllerBonusMomentum(state, isHit);
@@ -5626,7 +5683,7 @@ export async function openNpcRoller(actor, token, { hasTargetingSolution = false
                 passed: isHit,
                 actor: _speciesSubjectActor(),
               });
-              const _showOffTalentBonus = showOffBonusMomentum(state, isHit);
+              const _showOffTalentBonus = (showOffBonusMomentum(state, isHit) + theoryIntoPracticeBonusMomentum(state, isHit));
               const _callOutTargetsTalentBonus = callOutTargetsBonusMomentum(state, isHit);
               const _planOfActionTalentBonus = isHit ? planOfActionBonusMomentum(state.appliedTraitEffects ?? [], state.officer ? game.actors.get(state.officer.id) : actor) : 0;
               const _flightControllerTalentBonus = flightControllerBonusMomentum(state, isHit);
@@ -5690,7 +5747,7 @@ export async function openNpcRoller(actor, token, { hasTargetingSolution = false
                 passed: _prPassed,
                 actor: _speciesSubjectActor(),
               });
-              const _prShowOffBonus = showOffBonusMomentum(state, _prPassed);
+              const _prShowOffBonus = (showOffBonusMomentum(state, _prPassed) + theoryIntoPracticeBonusMomentum(state, _prPassed));
               const _prCallOutTargetsBonus = callOutTargetsBonusMomentum(state, _prPassed);
               const _prPlanOfActionBonus = _prPassed ? planOfActionBonusMomentum(state.appliedTraitEffects ?? [], state.officer ? game.actors.get(state.officer.id) : actor) : 0;
               const _prFlightControllerBonus = flightControllerBonusMomentum(state, _prPassed);
@@ -6383,6 +6440,10 @@ function _readSetupInputs(state, el, actorSystems, actorDepts) {
     if (determCb !== null) state.hasDetermination = determCb.checked;
     state.persistentSelected = !!(persistentCb?.checked && state.hasPersistentTalent && !state.isAssistRoll);
     state.showOffSelected = !!(showOffCb?.checked && state.hasShowOff && !state.isAssistRoll);
+    const testingTheoryCb = el.querySelector("#has-testing-theory");
+    if (testingTheoryCb) {
+      state.testingTheorySelected = !!(testingTheoryCb.checked && state.hasTestingTheory && !state.isAssistRoll);
+    }
     const wasFlightControllerActive = !!state.flightControllerActive;
     const flightControllerBaseDisc = wasFlightControllerActive
       ? (state._flightControllerBaseDisc ?? "engineering")
@@ -6934,9 +6995,25 @@ function _wireSetupInputs(dialog, actorSystems, actorDepts, state, _shipDataRef 
       openDialog();
     };
 
+    el.querySelector("#has-testing-theory")?.addEventListener("change", (e) => {
+      const on = !!e.target.checked;
+      state.testingTheorySelected = on;
+      if (on && !state.hasFreeExtraDie) {
+        state.hasFreeExtraDie = true;
+        state._freeDieFromTheory = true;
+        state.paymentSlots[5] = null;
+      } else if (!on && state._freeDieFromTheory) {
+        state.hasFreeExtraDie = false;
+        state._freeDieFromTheory = false;
+      }
+      state.paymentSlotsChanged = true;
+      _updateSlotVisuals();
+    });
+
     if (freeExtraDieCb) {
       freeExtraDieCb.addEventListener("change", (e) => {
         state.hasFreeExtraDie = e.target.checked;
+        state._freeDieFromTheory = false;
         if (state.hasFreeExtraDie) {
           // Free die mode only has 5 slots — clear the 6th if filled
           state.paymentSlots[5] = null;
@@ -8572,6 +8649,7 @@ function _wireDiePips(state, dialog, openDialog) {
             const usedKey = {
               talent: "talentRerollUsed",
               advisor: "advisorRerollUsed",
+              testingTheory: "testingTheoryRerollUsed",
               system: "systemRerollUsed",
               shipTalent: "shipTalentRerollUsed",
               chiefEngineer: "chiefEngineerRerollUsed",

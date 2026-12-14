@@ -224,6 +224,16 @@ export async function addCondition(token, conditionKey) {
   const def = COMBAT_CONDITIONS[conditionKey];
   if (!def) return;
 
+  // Attack Pattern and Evasive Action can't both be in force: taking one ends
+  // the other. Every route that sets either comes through here.
+  if (conditionKey === "evasive-action" && hasCondition(token, "attack-pattern")) {
+    await removeCondition(token, "attack-pattern");
+    ui.notifications?.info(`${doc(token)?.name ?? "Ship"}: Attack Pattern ended — Evasive Action taken.`);
+  } else if (conditionKey === "attack-pattern" && getDefenseMode(token) === "evasive-action") {
+    await clearDefenseMode(token);
+    ui.notifications?.info(`${doc(token)?.name ?? "Ship"}: Evasive Action ended — Attack Pattern taken.`);
+  }
+
   if (def.flagType === "defenseMode") {
     await setDefenseMode(token, conditionKey);
     return;

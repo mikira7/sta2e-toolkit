@@ -67,6 +67,7 @@
 
 .sta2e-pool-tracker__collapse,
 .sta2e-pool-tracker__layout-toggle,
+.sta2e-pool-tracker__bonus,
 .sta2e-pool-tracker__btn {
   display: inline-flex;
   align-items: center;
@@ -77,7 +78,8 @@
 }
 
 .sta2e-pool-tracker__collapse,
-.sta2e-pool-tracker__layout-toggle {
+.sta2e-pool-tracker__layout-toggle,
+.sta2e-pool-tracker__bonus {
   width: 18px;
   height: 18px;
   padding: 0;
@@ -161,7 +163,8 @@
 }
 
 #sta2e-pool-tracker.sta2e-pool-tracker--auto-hide.sta2e-pool-tracker--collapsed .sta2e-pool-tracker__title,
-#sta2e-pool-tracker.sta2e-pool-tracker--auto-hide.sta2e-pool-tracker--collapsed .sta2e-pool-tracker__layout-toggle {
+#sta2e-pool-tracker.sta2e-pool-tracker--auto-hide.sta2e-pool-tracker--collapsed .sta2e-pool-tracker__layout-toggle,
+#sta2e-pool-tracker.sta2e-pool-tracker--auto-hide.sta2e-pool-tracker--collapsed .sta2e-pool-tracker__bonus {
   display: none;
 }
 
@@ -334,4 +337,14 @@
 .sta2e-pool-tracker__pool--threat .sta2e-pool-tracker__label,
 .sta2e-pool-tracker__pool--threat .sta2e-pool-tracker__btn:hover:not(:disabled) {
   color: var(--sta2e-pool-threat);
+}
+
+/* Bonus Momentum key: the one header key with a label, so it is wider. */
+.sta2e-pool-tracker__bonus {
+  width: auto;
+  padding: 0 5px;
+  color: var(--sta2e-pool-primary);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
 }

@@ -189,7 +189,7 @@ import {
 import { applyExtendedTaskExtraWork, applyExtendedTaskIntervalExhaust, applyExtendedTaskIntervalSpend, applyExtendedTaskResult, openOpposedTaskSetup, openTaskMakerSetup, wireTaskRequestCard } from "./task-maker.js";
 import { clearTokenLocalHullDecals, registerHullDecals } from "./hull-decals.js";
 import { registerMomentumSpend } from "./momentum-spend.js";
-import { registerMomentumTracker, decrementTracker, endTracker, _gmCreateTracker, setTrackerBucket } from "./momentum-tracker.js";
+import { registerMomentumTracker, decrementTracker, endTracker, _gmCreateTracker, setTrackerBucket, promptAddBonusMomentum, addBonusMomentum, openOverflowTracker } from "./momentum-tracker.js";
 import { setPool } from "./pool-service.js";
 import {
   createStarSystemActor,
@@ -1236,6 +1236,11 @@ Hooks.once("ready", async () => {
   syncCoolantLeak();
   game.sta2eToolkit.sfxWidget       = sfxWidget;
   game.sta2eToolkit.poolTracker     = poolTracker;
+  // Bonus Momentum the roller does not add: the prompt (pool widget key, or a
+  // macro on tables using the system tracker) and the direct call.
+  game.sta2eToolkit.promptAddBonusMomentum = promptAddBonusMomentum;
+  game.sta2eToolkit.addBonusMomentum = addBonusMomentum;
+  game.sta2eToolkit.openOverflowTracker = openOverflowTracker;
   game.sta2eToolkit.traitManager    = traitManager;
   game.sta2eToolkit.lcarsRing       = lcarsRing;
   game.sta2eToolkit.openCharacterCreator = openCharacterCreator;
@@ -4530,7 +4535,9 @@ async function _openToolkitSheetRoller(app) {
     if (selectedSysKey)  shipOpts.shipSystemKey = selectedSysKey;
     if (selectedDeptKey) shipOpts.shipDeptKey   = selectedDeptKey;
     if (CombatHUD.isNpcShip(actor)) {
-      openNpcRoller(actor, pcToken, shipOpts);           // full NPC task roller
+      // The crew quality picked under the ship's name on this sheet; without
+      // it the roller falls back to Proficient.
+      openNpcRoller(actor, pcToken, { ...shipOpts, crewQuality: CombatHUD.getCrewQuality(actor) });
     } else {
       openNpcRoller(actor, pcToken, { ...shipOpts, isAssistRoll: true }); // ship assist card
     }

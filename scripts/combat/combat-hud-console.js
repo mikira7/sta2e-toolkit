@@ -16,7 +16,8 @@
  * The Systems tab is drawn here (`systemsView`); its keys call the same
  * CombatHUD methods as the classic Shields / Systems / Breach panels, the
  * longer ones through the shared `_hud*` methods those panels now use too.
- * The Status tab still mounts the classic `_buildStatus` inside the screen.
+ * The Status tab is drawn here too (`statusView`), the same way, over the
+ * classic Status panel's `_hud*` handlers.
  *
  * Worn under the Bracket Console themes (lcars-tng, lcars-fc) unless the client
  * setting `combatHudStyle` is "classic". Shape lives in
@@ -31,7 +32,7 @@ import { getCrewManifest, getStationOfficers } from "../crew-manifest.js";
 import { getTurnActions, resolveTurnCombatant, initiativeEnabled } from "./initiative-order.js";
 import { getCampaignLcThemeKey, isBracketTheme } from "../lcars-theme.js";
 import { bracketTop, bracketBottom } from "../task-card-tng.js";
-import { hasCondition, getDefenseMode } from "../token-conditions.js";
+import { COMBAT_CONDITIONS, hasCondition, getDefenseMode, getConditions } from "../token-conditions.js";
 import { isGearDamaged, gearDamageWords, grenadeCount } from "../gear-damage.js";
 import { readPool } from "../pool-service.js";
 import { hudIcon } from "./combat-hud-icons.js";
@@ -537,6 +538,215 @@ async function systemsAction(hud, actor, d) {
   hud._refresh();
 }
 
+// ── Status tab ───────────────────────────────────────────────────────────────
+
+/** The ship states the Status tab always shows, lit while in force. */
+const SHIP_STATES = [
+  ["armed", "Weapons Armed", "weapons", "Weapons are armed and ready to fire."],
+  ["shields-down", "Shields Down", "shield", "Shields are lowered."],
+  ["modulated", "Modulated", "modulate", "Resistance +2 until the next hit."],
+  ["tractor", "Tractor", "tractor", ""],
+  ["evasive-action", "Evasive Action", "evasive", ""],
+  ["defensive-fire", "Defensive Fire", "deffire", ""],
+  ["attack-pattern", "Attack Pattern", "pattern", ""],
+  ["scan-for-weakness", "Scanned", "weakness", ""],
+  ["cover", "Cover", "guard", ""],
+];
+const GROUND_STATES = [["ok", "OK", "green"], ["stun", "Stunned", "gold"], ["dying", "Dying", "red"], ["dead", "Dead", "tan"]];
+const GROUND_TIP = {
+  ok: "Able to act.",
+  stun: "Stunned — cannot act until First Aid clears it or the scene ends.",
+  dying: "Dying — dies at the end of the scene unless stabilised.",
+  dead: "Dead.",
+};
+const DEPTS = ["command", "conn", "engineering", "security", "medicine", "science"];
+const INJURY_SKIP = ["Breach:", "Power Strain:", "Dept Strain:"];
+
+/** A status key: outlined while idle, lit while in force. */
+const stateKey = (pal, { k, label, icon, lit, tip, click }) =>
+  `<button type="button" class="chx-key chx-st${lit ? " lit" : " idle"}" style="--k:${pal.sky}"${click ? ` data-cx-stat="${click}" data-k="${k}"` : " disabled"} ${hov(label, tip)}>${hudIcon(icon)}<span>${esc(label)}</span></button>`;
+
+/** A cover key's hover text. */
+const coverTip = (on, isShip, gm) => (on
+  ? `In cover — ranged attacks against it are Opposed Tasks (${isShip ? "Daring + Conn, assisted by Engines + Conn" : "Control + Security"}).`
+  : `Not in cover.`) + (gm ? ` GM: click to ${on ? "remove" : "apply"}.` : "");
+
+/**
+ * The Status tab, drawn natively. A ship shows its states as a grid of keys,
+ * lit while in force, and any department strain; a character shows Stress,
+ * Protection, its condition ladder, what is in force and its injuries. Every
+ * GM key is a `data-cx-stat` key handled by statusAction, calling the same
+ * CombatHUD methods the classic Status panel calls.
+ */
+function statusView(hud, actor, isShip) {
+  const C = hud.constructor;
+  const pal = palette();
+  const gm = game.user.isGM;
+  const token = hud._token;
+  const tdoc = token?.document;
+  const conditions = getConditions(token);
+  const defMode = getDefenseMode(token);
+  const cover = !!tdoc?.getFlag(MODULE, "coverActive");
+  const out = [];
+
+  if (isShip) {
+    const tractor = token ? C.getTractorBeamState(token) : null;
+    const source = !!tractor?.targetTokenId;
+    const known = new Set(SHIP_STATES.map(s => s[0]));
+    const keys = SHIP_STATES.map(([k, label, icon, tip]) => {
+      let lit = false, click = null;
+      switch (k) {
+        case "armed": lit = C.getWeaponsArmed(actor); break;
+        case "shields-down":
+          lit = C.getShieldsLowered(actor);
+          tip = lit ? "Shields are lowered." : "Shields are up.";
+          break;
+        case "modulated": lit = C.getModulatedShields(actor); break;
+        case "tractor":
+          lit = !!tractor;
+          label = !tractor ? "Tractor" : source ? "Tractoring" : "Tractored";
+          tip = !tractor ? "No tractor beam."
+            : source ? `Holding ${tractor.targetName} in a tractor beam.` : `Held in a tractor beam by ${tractor.sourceName}.`;
+          if (lit && !source) return stateKey(pal, { k, label, icon, lit, tip });
+          break;
+        case "evasive-action":
+        case "defensive-fire":
+          lit = defMode === k;
+          tip = COMBAT_CONDITIONS[k]?.description ?? "";
+          break;
+        case "cover":
+          tip = coverTip(cover, true, gm);
+          return stateKey(pal, { k, label, icon, lit: cover, tip, click: gm && tdoc ? "cover" : null });
+        default:
+          lit = conditions.includes(k);
+          tip = k === "scan-for-weakness" && lit
+            ? hud._hudConditionLabel(token, k) + " — " + COMBAT_CONDITIONS[k].description
+            : COMBAT_CONDITIONS[k]?.description ?? "";
+      }
+      if (lit && gm) { click = "clear"; tip += " GM: click to clear."; }
+      return stateKey(pal, { k, label, icon, lit, tip, click });
+    });
+    // Anything else in force the grid has no key for.
+    for (const k of conditions) {
+      if (known.has(k) || k === "disabled" || k === "destroyed" || !COMBAT_CONDITIONS[k]) continue;
+      keys.push(stateKey(pal, { k, label: COMBAT_CONDITIONS[k].label, icon: "status", lit: true,
+        tip: COMBAT_CONDITIONS[k].description + (gm ? " GM: click to clear." : ""), click: gm ? "clear" : null }));
+    }
+    out.push(`<div class="chx-lbl"><span>In force</span></div><div class="chx-grid3">${keys.join("")}</div>`);
+
+    const strains = DEPTS.map(d => [d, C.getDeptStrainRange(actor, d)]).filter(([, n]) => n > 0);
+    if (strains.length) {
+      out.push(`<div class="chx-lbl"><span>Crew casualties</span></div>`);
+      for (const [d, n] of strains) {
+        const label = C.deptLabel(d);
+        out.push(`<div class="chx-note" style="--k:${pal.peach}" ${hov(`${label} +${n}`, `Crew casualties — ${label} tasks have complication range +${n}.`)}><span>${esc(label)} · complication range +${n}</span>${gm ? `<button type="button" data-cx-stat="strain" data-k="${d}" ${hov(`Clear ${label}`, "GM: clear this department's strain.")}>✕</button>` : ""}</div>`);
+      }
+    }
+    return out.join("");
+  }
+
+  // ── A character ──
+  const st = actor.system?.stress;
+  if (st && Number(st.max) > 0) {
+    const sv = Number(st.value) || 0, sm = Number(st.max) || 0;
+    const p = sv / sm;
+    const countUp = (game.settings.get(MODULE, "stressMode") ?? "countdown") === "countup";
+    const col = countUp ? (p <= 0.25 ? pal.green : p <= 0.6 ? pal.yellow : pal.rose)
+                        : (p <= 0.25 ? pal.rose : p <= 0.6 ? pal.yellow : pal.green);
+    const owner = gm || actor.isOwner;
+    out.push(`<div class="chx-shd" style="--g:${col}">
+      <div class="chx-shd-h">Stress <b>${sv} / ${sm}</b><span>${Math.round(p * 100)}%</span></div>
+      <div class="chx-bubs">${Array.from({ length: sm }, (_, i) => {
+        const on = i < sv, to = on ? i : i + 1;
+        return `<button type="button" class="chx-bub${on ? " on" : ""}" data-cx-stat="stress" data-v="${to}"${owner ? "" : " disabled"} ${hov(`Stress ${to} / ${sm}`, owner ? "Click to set Stress to this point." : "")}></button>`;
+      }).join("")}</div>
+    </div>`);
+  }
+  let prot = 0;
+  try { prot = C._getTargetProtection(actor, token) ?? 0; } catch { /* no protection */ }
+  out.push(`<div class="chx-lamps"><div class="chx-lamp on" style="--k:${pal.tan}" ${hov("Protection", "From worn armour and gear.")}><i></i>Protection<b>${prot}</b></div></div>`);
+
+  // Condition ladder
+  const now = ["dead", "dying", "stun"].find(k => conditions.includes(k)) ?? "ok";
+  out.push(`<div class="chx-lbl"><span>Condition</span></div>`);
+  out.push(`<div class="chx-ladder">${GROUND_STATES.map(([k, l, c]) =>
+    `<button type="button" class="${k === now ? "on" : ""}" style="--k:${pal[c]}" ${gm ? `data-cx-stat="cond" data-k="${k}"` : "disabled"} ${hov(l, GROUND_TIP[k] + (gm ? " GM: click to set." : ""))}>${l}</button>`).join("")}</div>`);
+  if (gm && now !== "ok") {
+    const k = {
+      stun: [["aid-stun", "First Aid · Clear Stun", pal.green, "The First Aid task succeeded — removes Stunned."]],
+      dying: [["aid-dying", "Stabilize", pal.green, "The First Aid task succeeded — removes Dying."],
+              ["dies", "Dies", pal.rose, "No treatment received — the character dies."]],
+      dead: [["clear-dead", "Clear Dead", pal.tan, "Remove Dead (a retcon, or a miracle)."]],
+    }[now];
+    out.push(`<div class="chx-gmrow">${k.map(([op, l, c, t]) =>
+      `<button type="button" class="chx-gmk" style="--k:${c}" data-cx-stat="ground" data-k="${op}" ${hov(l, "GM: " + t)}>${op.startsWith("aid") ? hudIcon("firstaid") : ""}<span>${l}</span></button>`).join("")}</div>`);
+  }
+
+  // In force
+  const chips = [];
+  for (const [key, label, icon] of [["ground-aim", "Aim Ready", "aim"], ["ground-prepare", "Prepared", "prepare"], ["ground-prone", "Prone", "prone"]]) {
+    const on = hud[`_groundToggle_${key}`] === true;
+    chips.push(`<div class="chx-pill${on ? " on" : ""}" style="--k:${pal.sky}" ${hov(label, (on ? "In force." : "Not in force.") + " Set from the Actions tab.")}>${hudIcon(icon)}<span>${label}</span></div>`);
+  }
+  const guard = tdoc?.getFlag(MODULE, "guardActive");
+  if (guard) {
+    chips.push(`<button type="button" class="chx-pill on" style="--k:${pal.sky}"${gm ? ` data-cx-stat="unguard"` : " disabled"} ${hov("Guarded", `Guarded by ${guard.guarderName ?? "an ally"}.${gm ? " GM: click to remove." : ""}`)}>${hudIcon("guard")}<span>Guarded</span></button>`);
+  }
+  chips.push(`<button type="button" class="chx-pill${cover ? " on" : ""}" style="--k:${pal.sky}"${gm && tdoc ? ` data-cx-stat="cover"` : " disabled"} ${hov("In Cover", coverTip(cover, false, gm))}>${hudIcon("shield")}<span>In Cover</span>${gm ? "<sup>GM</sup>" : ""}</button>`);
+  for (const k of [defMode, ...conditions]) {
+    if (!k || ["stun", "dying", "dead", "disabled", "destroyed"].includes(k) || !COMBAT_CONDITIONS[k]) continue;
+    chips.push(`<button type="button" class="chx-pill on" style="--k:${pal.sky}"${gm ? ` data-cx-stat="clear" data-k="${k}"` : " disabled"} ${hov(hud._hudConditionLabel(token, k), COMBAT_CONDITIONS[k].description + (gm ? " GM: click to clear." : ""))}>${hudIcon("status")}<span>${esc(COMBAT_CONDITIONS[k].label)}</span></button>`);
+  }
+  out.push(`<div class="chx-lbl"><span>In force</span></div><div class="chx-grid2">${chips.join("")}</div>`);
+
+  // Injuries
+  const injuries = (actor.items ?? []).filter(i => i.type === "injury" && !INJURY_SKIP.some(p => i.name.startsWith(p)));
+  const treated = tdoc?.getFlag(MODULE, "treatedInjuries") ?? [];
+  out.push(`<div class="chx-lbl"><span>Injuries</span></div>`);
+  out.push(injuries.length ? injuries.map(inj => {
+    const tr = treated.includes(inj.id);
+    const pot = Math.max(1, inj.system?.quantity ?? 1);
+    return `<div class="chx-inj${tr ? " tr" : ""}" style="--k:${tr ? pal.green : pal.red}" ${hov(inj.name, tr ? `Treated.${gm ? " GM: click ✕ to clear the treated mark." : ""}` : `Potency ${pot} — Difficulty +${pot} until treated.`)}><span>${esc(inj.name)}</span><small>${tr ? "✚ Treated" : `Potency ${pot}`}</small>${tr && gm ? `<button type="button" data-cx-stat="untreat" data-k="${inj.id}">✕</button>` : ""}</div>`;
+  }).join("") : `<div class="chx-none">No injuries.</div>`);
+
+  if (gm) {
+    out.push(`<div class="chx-lbl"><span>GM</span></div>`);
+    out.push(`<div class="chx-list"><button type="button" class="chx-row" style="--k:${pal.lilac}" data-cx-stat="beam" ${hov("Beam Out", "Open the transporter with this character selected.")}>${hudIcon("transport")}<span>Beam Out</span></button></div>`);
+  }
+  return out.join("");
+}
+
+/** Run a Status tab key. */
+async function statusAction(hud, actor, d) {
+  const C = hud.constructor;
+  const token = hud._token;
+  const key = d.k;
+  switch (d.cxStat) {
+    case "clear":
+      switch (key) {
+        case "armed":        await C.setWeaponsArmed(actor, false); break;
+        case "shields-down": await hud._hudRestoreShields(actor); break;
+        case "modulated":    await C.setModulatedShields(actor, false); break;
+        case "tractor":      if (!(await hud._hudReleaseTractor(token))) return; break;
+        default:             await hud._hudClearCondition(token, key);
+      }
+      break;
+    case "cover":   await hud._hudToggleCover(token, isShipActor(actor)); break;
+    case "strain":  await C.clearDeptStrain(actor, key); break;
+    case "stress":  await actor.update({ "system.stress.value": Number(d.v) }); break;
+    case "cond":    await hud._hudSetGroundCondition(token, key); break;
+    case "ground":  await hud._hudGroundCondition(token, key); break;
+    case "untreat": await hud._hudClearTreated(token, key); break;
+    case "unguard": await token.document.unsetFlag(MODULE, "guardActive"); break;
+    case "beam":
+      token?.control?.({ releaseOthers: true });
+      await game.sta2eToolkit?.openTransporter();
+      return;
+    default: return;
+  }
+  hud._refresh();
+}
+
 function crumb(parts, who, colour) {
   if (parts.length > 3) { parts = parts.slice(1); who = ""; }
   const path = parts.map((p, i) => i < parts.length - 1 ? `<em>${esc(p)}</em><em>›</em>` : `<span>${esc(p)}</span>`).join("");
@@ -620,8 +830,7 @@ export function renderConsoleHud(hud) {
     body = systemsView(hud, actor);
     readout = `<b>Systems</b> — shields, systems and breaches.`;
   } else if (cx.mode === "status") {
-    mount = [hud._buildStatus(isShip)];
-    if (!isShip && game.user.isGM) mount.push(hud._buildTransporterSection());
+    body = statusView(hud, actor, isShip);
     readout = `<b>Status</b> — what is in force on ${esc(actor.name)}.`;
   }
 
@@ -747,7 +956,7 @@ function bindOnce(hud) {
 }
 
 async function onClick(hud, ev) {
-  const t = ev.target.closest("[data-cx],[data-cx-mode],[data-cx-st],[data-cx-task],[data-cx-key],[data-cx-go],[data-cx-fire],[data-cx-salvo],[data-cx-stun],[data-cx-thr],[data-cx-unassist],[data-cx-sys]");
+  const t = ev.target.closest("[data-cx],[data-cx-mode],[data-cx-st],[data-cx-task],[data-cx-key],[data-cx-go],[data-cx-fire],[data-cx-salvo],[data-cx-stun],[data-cx-thr],[data-cx-unassist],[data-cx-sys],[data-cx-stat]");
   if (!t || t.disabled) return;
   const cx = stateOf(hud);
   const token = hud._token;
@@ -770,6 +979,7 @@ async function onClick(hud, ev) {
     return hud._refresh();
   }
   if (d.cxSys) return systemsAction(hud, actor, d);
+  if (d.cxStat) return statusAction(hud, actor, d);
   if (d.cxSalvo) { cx.salvo = d.cxSalvo; return hud._refresh(); }
   if (d.cxStun)  { cx.stun = d.cxStun === "1"; return hud._refresh(); }
 

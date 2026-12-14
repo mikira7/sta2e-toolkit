@@ -44,7 +44,7 @@ import {
   clearCompletedBridgeTaskMinors,
   dsnShowPool, wireCardDieSelection,
   communicationsOfficerShipDie, isCommunicationsOfficerShipAssistActive,
-  taskDifficulty, showOffBonusMomentum, callOutTargetsBonusMomentum,
+  taskDifficulty, showOffBonusMomentum, theoryIntoPracticeBonusMomentum, callOutTargetsBonusMomentum,
   callOutTargetsSourceForActor, chiefMedicalOfficerBonusMomentum, flightControllerBonusMomentum,
   packTacticsBonusMomentum,
   rollSuccessTotal, allRolledDice, rollPassed, succeedAtCostComplications,
@@ -255,6 +255,109 @@ async function _prepareSquadShields(token, choice) {
       console.warn(`STA2e Toolkit | squadron prepare (${peer.name}):`, err);
     }
   }
+}
+
+const _DEFENSE_LABELS = {
+  "evasive-action": "Evasive Action",
+  "defensive-fire": "Defensive Fire",
+  "attack-pattern": "Attack Pattern",
+};
+
+/**
+ * Warn the clicking user when taking `conditionKey` would end a state already
+ * in force on the ship: Evasive Action and Defensive Fire replace each other,
+ * and Evasive Action and Attack Pattern cannot stand together (addCondition
+ * ends the other). Returns false if they back out; true when nothing would end.
+ */
+async function _confirmDefenseSwitch(token, conditionKey) {
+  const mode = getDefenseMode(token);
+  let ending = null;
+  if ((conditionKey === "evasive-action" || conditionKey === "defensive-fire")
+      && mode && mode !== conditionKey) ending = mode;
+  else if (conditionKey === "evasive-action" && hasCondition(token, "attack-pattern")) ending = "attack-pattern";
+  else if (conditionKey === "attack-pattern" && mode === "evasive-action") ending = "evasive-action";
+  if (!ending) return true;
+  const taking = _DEFENSE_LABELS[conditionKey] ?? conditionKey;
+  const ends   = _DEFENSE_LABELS[ending] ?? ending;
+  const name   = token?.name ?? token?.document?.name ?? "This ship";
+  return !!(await foundry.applications.api.DialogV2.confirm({
+    window:  { title: taking },
+    content: `<p style="font-family:${LC.font};font-size:11px;color:${LC.text};padding:4px 0;">
+      <strong>${name}</strong> is in <strong>${ends}</strong>.
+      Entering <strong>${taking}</strong> will end ${ends}.</p>`,
+    yes: { label: `Enter ${taking}`, icon: "fas fa-check", default: true },
+    no:  { label: "Cancel",          icon: "fas fa-times" },
+  }));
+}
+
+/**
+ * Post the Regen Shields success card: base restore, a spend field (+2 shields
+ * per point) and a Bonus field for Momentum the auto-detection missed. The
+ * spend is drawn on Apply from the ship's overflow tracker first (unbanked
+ * float, then its bonus), then the Bonus typed here, then the pool — the same
+ * order the damage-card spend panel uses. All three roll paths post this one.
+ */
+async function _postRegenShieldCard(actor, token, { baseRestore = 0, maxShield = 0, spendPool = "momentum" } = {}) {
+  const spendLabel = CombatHUD.poolDisplayName(spendPool);
+  const payload = encodeURIComponent(JSON.stringify({
+    actorId: actor.id, tokenId: token?.id ?? null,
+    baseRestore, maxShield, actorName: actor.name, spendPool,
+  }));
+  const field = cls => `<input class="${cls}" type="number" min="0" value="0"
+      style="width:52px;padding:3px 6px;background:${LC.bg};
+        border:1px solid ${LC.border};border-radius:2px;
+        color:${LC.tertiary};font-size:14px;font-weight:700;
+        font-family:${LC.font};text-align:center;" />`;
+  const caption = text => `<label style="font-size:9px;color:${LC.textDim};font-family:${LC.font};
+      text-transform:uppercase;letter-spacing:0.08em;white-space:nowrap;">${text}</label>`;
+  return ChatMessage.create({
+    flags: { "sta2e-toolkit": { regenShieldCard: true } },
+    content: lcarsCard("🛡️ REGEN SHIELDS — SUCCESS", LC.green, `
+      <div style="font-size:12px;font-weight:700;color:${LC.tertiary};
+        margin-bottom:4px;font-family:${LC.font};">${actor.name}</div>
+      <div style="font-size:11px;color:${LC.text};font-family:${LC.font};margin-bottom:8px;">
+        Restores <strong style="color:${LC.green};">${baseRestore}</strong> shields
+        (Engineering dept). Spend 1 ${spendLabel} for +2 more (Repeatable).
+      </div>
+      <div class="sta2e-shield-avail"
+        style="font-size:10px;color:${LC.textDim};font-family:${LC.font};margin-bottom:6px;"></div>
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+        ${caption(`${spendLabel} Spent`)}
+        ${field("sta2e-shield-threat")}
+        ${caption("+ Bonus")}
+        ${field("sta2e-shield-bonus")}
+        <span class="sta2e-shield-total"
+          style="font-size:11px;color:${LC.textDim};font-family:${LC.font};">
+          = ${baseRestore} shields
+        </span>
+      </div>
+      <button class="sta2e-apply-shields"
+        data-payload="${payload}"
+        style="width:100%;padding:5px;background:rgba(0,200,100,0.12);
+          border:1px solid ${LC.green};border-radius:2px;
+          color:${LC.green};font-size:10px;font-weight:700;
+          letter-spacing:0.08em;text-transform:uppercase;
+          cursor:pointer;font-family:${LC.font};">
+        🛡️ APPLY SHIELDS → ${actor.name}
+      </button>`),
+    speaker: { alias: "STA2e Toolkit" },
+  });
+}
+
+/**
+ * Where a Regen Shields spend comes from: the ship's overflow tracker (when it
+ * bills the same pool), then the typed bonus, then the pool itself.
+ */
+function _regenShieldFunds(actorId, spendPool, manualBonus = 0) {
+  const t = readTrackerState(null, actorId);
+  const usable = t.messageId && (!t.pool || t.pool === spendPool);
+  return {
+    trackerId: usable ? t.messageId : null,
+    float: usable ? t.float : 0,
+    trackerBonus: usable ? t.bonus : 0,
+    manualBonus: Math.max(0, manualBonus | 0),
+    pool: readPool(spendPool),
+  };
 }
 
 /**
@@ -996,6 +1099,7 @@ export async function applyTalentStressCost(actor, { apply = true } = {}) {
 export function rollDataHasAnyRerollUsed(rollData) {
   return !!(
     rollData?.talentRerollUsed || rollData?.advisorRerollUsed
+    || rollData?.testingTheoryRerollUsed
     || rollData?.systemRerollUsed || rollData?.shipTalentRerollUsed
     || rollData?.detRerollUsed || rollData?.genericRerollUsed
     || rollData?.tsRerollUsed || rollData?.csRerollUsed
@@ -6662,9 +6766,7 @@ export class CombatHUD {
       }
 
       case "attack-pattern": {
-        if (!await confirm("Attack Pattern",
-          `<p>Did the Attack Pattern task succeed for <strong>${token.name}</strong>?</p>`
-        )) return;
+        if (!await _confirmDefenseSwitch(token, "attack-pattern")) return;
         await addCondition(token, "attack-pattern");
         await fireAttackPattern(token);
         // The squadron flies the pattern together; squad-tasks.js copies the
@@ -6688,9 +6790,7 @@ export class CombatHUD {
               `${action.label} has ended.`, true)
           });
         } else {
-          if (!await confirm(action.label,
-            `<p>Did the ${action.label} task succeed for <strong>${token.name}</strong>?</p>`
-          )) return;
+          if (!await _confirmDefenseSwitch(token, action.key)) return;
           await addCondition(token, action.key);
           await fireDefenseMode(token, action.key);
           for (const peer of squadPeerTokens(token)) fireDefenseMode(peer, action.key).catch?.(() => {});
@@ -7283,45 +7383,7 @@ export class CombatHUD {
             return;
           }
           // Post a chat card with the correct resource input + Apply button.
-          const shieldPayload = encodeURIComponent(JSON.stringify({
-            actorId: actor.id, tokenId: token?.id ?? null,
-            baseRestore: engDept, maxShield, actorName: actor.name, spendPool,
-          }));
-          ChatMessage.create({
-            flags: { "sta2e-toolkit": { regenShieldCard: true } },
-            content: lcarsCard("🛡️ REGEN SHIELDS — SUCCESS", LC.green, `
-              <div style="font-size:12px;font-weight:700;color:${LC.tertiary};
-                margin-bottom:4px;font-family:${LC.font};">${actor.name}</div>
-              <div style="font-size:11px;color:${LC.text};font-family:${LC.font};margin-bottom:8px;">
-                Restores <strong style="color:${LC.green};">${engDept}</strong> shields
-                (Engineering dept). Spend 1 ${spendLabel} for +2 more (Repeatable).
-              </div>
-              <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
-                <label style="font-size:9px;color:${LC.textDim};font-family:${LC.font};
-                  text-transform:uppercase;letter-spacing:0.08em;white-space:nowrap;">
-                  ${spendLabel} Spent
-                </label>
-                <input class="sta2e-shield-threat" type="number" min="0" value="0"
-                  style="width:60px;padding:3px 6px;background:${LC.bg};
-                    border:1px solid ${LC.border};border-radius:2px;
-                    color:${LC.tertiary};font-size:14px;font-weight:700;
-                    font-family:${LC.font};text-align:center;" />
-                <span class="sta2e-shield-total"
-                  style="font-size:11px;color:${LC.textDim};font-family:${LC.font};">
-                  = ${engDept} shields
-                </span>
-              </div>
-              <button class="sta2e-apply-shields"
-                data-payload="${shieldPayload}"
-                style="width:100%;padding:5px;background:rgba(0,200,100,0.12);
-                  border:1px solid ${LC.green};border-radius:2px;
-                  color:${LC.green};font-size:10px;font-weight:700;
-                  letter-spacing:0.08em;text-transform:uppercase;
-                  cursor:pointer;font-family:${LC.font};">
-                🛡️ APPLY SHIELDS → ${actor.name}
-              </button>`),
-            speaker: { alias: "STA2e Toolkit" },
-          });
+          await _postRegenShieldCard(actor, token, { baseRestore: engDept, maxShield, spendPool });
         },
       });
 
@@ -7348,45 +7410,7 @@ export class CombatHUD {
             });
             return;
           }
-          const shieldPayload = encodeURIComponent(JSON.stringify({
-            actorId: actor.id, tokenId: token?.id ?? null,
-            baseRestore: engDept, maxShield, actorName: actor.name, spendPool,
-          }));
-          ChatMessage.create({
-            flags: { "sta2e-toolkit": { regenShieldCard: true } },
-            content: lcarsCard("🛡️ REGEN SHIELDS — SUCCESS", LC.green, `
-              <div style="font-size:12px;font-weight:700;color:${LC.tertiary};
-                margin-bottom:4px;font-family:${LC.font};">${actor.name}</div>
-              <div style="font-size:11px;color:${LC.text};font-family:${LC.font};margin-bottom:8px;">
-                Restores <strong style="color:${LC.green};">${engDept}</strong> shields
-                (Engineering dept). Spend 1 ${spendLabel} for +2 more (Repeatable).
-              </div>
-              <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
-                <label style="font-size:9px;color:${LC.textDim};font-family:${LC.font};
-                  text-transform:uppercase;letter-spacing:0.08em;white-space:nowrap;">
-                  ${spendLabel} Spent
-                </label>
-                <input class="sta2e-shield-threat" type="number" min="0" value="0"
-                  style="width:60px;padding:3px 6px;background:${LC.bg};
-                    border:1px solid ${LC.border};border-radius:2px;
-                    color:${LC.tertiary};font-size:14px;font-weight:700;
-                    font-family:${LC.font};text-align:center;" />
-                <span class="sta2e-shield-total"
-                  style="font-size:11px;color:${LC.textDim};font-family:${LC.font};">
-                  = ${engDept} shields
-                </span>
-              </div>
-              <button class="sta2e-apply-shields"
-                data-payload="${shieldPayload}"
-                style="width:100%;padding:5px;background:rgba(0,200,100,0.12);
-                  border:1px solid ${LC.green};border-radius:2px;
-                  color:${LC.green};font-size:10px;font-weight:700;
-                  letter-spacing:0.08em;text-transform:uppercase;
-                  cursor:pointer;font-family:${LC.font};">
-                🛡️ APPLY SHIELDS → ${actor.name}
-              </button>`),
-            speaker: { alias: "STA2e Toolkit" },
-          });
+          await _postRegenShieldCard(actor, token, { baseRestore: engDept, maxShield, spendPool });
         },
       });
     }
@@ -11037,6 +11061,140 @@ export class CombatHUD {
     return hasHullDecals(this._token ?? actor);
   }
 
+  // ── Status handlers, shared by the classic Status panel and the console ──
+
+  /** Release the tractor beam this token is projecting, with its chat card. */
+  async _hudReleaseTractor(token) {
+    const state = token ? CombatHUD.getTractorBeamState(token) : null;
+    if (!state?.targetTokenId) return false;
+    const targetTok  = canvas.tokens?.get(state.targetTokenId);
+    const sourceName = token?.name ?? state.sourceName ?? "Ship";
+    await CombatHUD.releaseTractorBeam(token, targetTok);
+    ChatMessage.create({
+      content: lcarsCard("🔗 TRACTOR BEAM RELEASED", LC.textDim, `
+        <div style="font-size:12px;font-weight:700;color:${LC.tertiary};
+          margin-bottom:4px;font-family:${LC.font};">${sourceName}</div>
+        <div style="font-size:13px;color:${LC.text};font-family:${LC.font};">
+          Tractor beam disengaged from ${state.targetName}.
+        </div>`),
+      speaker: { alias: "STA2e Toolkit" },
+    });
+    return true;
+  }
+
+  /** Raise lowered shields back to what they were. */
+  async _hudRestoreShields(actor) {
+    const a   = actor;
+    const doc = a.isToken && a.token && !a.token.isLinked
+      ? a.token : a.isToken ? (game.actors.get(a.id ?? a._id) ?? a) : a;
+    const savedValue = CombatHUD.getShieldsSavedMax(a) ?? 0;
+    const savedMax2  = doc?.getFlag("sta2e-toolkit", "shieldsSavedMax2") ?? savedValue;
+    await CombatHUD.setShieldsLowered(a, false);
+    await doc?.unsetFlag("sta2e-toolkit", "shieldsSavedMax2").catch(() => {});
+    await a.update({ "system.shields.max": savedMax2, "system.shields.value": Math.min(savedValue, savedMax2) });
+  }
+
+  /** A condition's label; Scan for Weakness names who scanned. */
+  _hudConditionLabel(token, key) {
+    const def = COMBAT_CONDITIONS[key];
+    const label = def?.label ?? key;
+    if (key !== "scan-for-weakness") return label;
+    const scanStates = getScanForWeaknessStatesFromTarget(token);
+    if (scanStates.length === 1) return `${label} (from ${scanStates[0].sourceName})`;
+    if (scanStates.length > 1) {
+      const names = Array.from(new Set(scanStates.map(state => state.sourceName).filter(Boolean)));
+      const summary = names.length <= 2 ? names.join(", ") : `${names[0]} + ${names.length - 1} more`;
+      return `${label} (${scanStates.length} sources: ${summary})`;
+    }
+    return label;
+  }
+
+  /** Clear a condition or defense mode; Scan for Weakness clears every source. */
+  async _hudClearCondition(token, key) {
+    if (key === "scan-for-weakness") await clearScanForWeaknessStatesFromTarget(token);
+    else await removeCondition(token, key);
+  }
+
+  /**
+   * The GM's keys on a ground character's Stunned / Dying / Dead state:
+   * "aid-stun" (First Aid clears Stun), "aid-dying" (stabilised), "dies",
+   * "clear-dead".
+   */
+  async _hudGroundCondition(token, op) {
+    switch (op) {
+      case "aid-stun":
+        await removeCondition(token, "stun");
+        break;
+      case "aid-dying":
+        await removeCondition(token, "dying");
+        await CombatHUD._removeDyingSplashFX(token);
+        break;
+      case "dies":
+        await removeCondition(token, "dying");
+        await CombatHUD._removeDyingSplashFX(token);
+        await addCondition(token, "dead");
+        CombatHUD._applyDeathSplashFX(token);
+        break;
+      case "clear-dead":
+        await removeCondition(token, "dead");
+        await CombatHUD._removeDeathSplashFX(token);
+        break;
+    }
+  }
+
+  /**
+   * Set a ground character's state outright — "ok", "stun", "dying" or "dead" —
+   * clearing the other two and moving the splash effects with it. The console's
+   * condition ladder, for a GM correcting what an injury left.
+   */
+  async _hudSetGroundCondition(token, key) {
+    const had = ["stun", "dying", "dead"].filter(k => hasCondition(token, k));
+    for (const k of had) {
+      if (k === key) continue;
+      await removeCondition(token, k);
+      if (k === "dying") await CombatHUD._removeDyingSplashFX(token);
+      if (k === "dead") await CombatHUD._removeDeathSplashFX(token);
+    }
+    if (key === "ok" || had.includes(key)) return;
+    await addCondition(token, key);
+    if (key === "dying") CombatHUD._applyDyingSplashFX(token);
+    if (key === "dead") CombatHUD._applyDeathSplashFX(token);
+  }
+
+  /** Clear the treated mark from one of a character's injuries. */
+  async _hudClearTreated(token, injuryId) {
+    const td  = token.document ?? token;
+    const cur = td.getFlag(MODULE, "treatedInjuries") ?? [];
+    const upd = cur.filter(id => id !== injuryId);
+    if (upd.length === 0) await td.unsetFlag(MODULE, "treatedInjuries");
+    else await td.setFlag(MODULE, "treatedInjuries", upd);
+  }
+
+  /** Put the token in cover or take it out, with the chat card. */
+  async _hudToggleCover(token, isShip) {
+    const td = token.document;
+    if (td.getFlag(MODULE, "coverActive")) {
+      await td.unsetFlag(MODULE, "coverActive");
+      ChatMessage.create({
+        content: `<b>${token.name}</b> leaves cover.`,
+        speaker: ChatMessage.getSpeaker({ token }),
+      });
+      return;
+    }
+    await td.setFlag(MODULE, "coverActive", true);
+    ChatMessage.create({
+      content: lcarsCard("🪨 COVER", LC.secondary, `
+        <div style="font-size:11px;font-weight:700;color:${LC.tertiary};
+          margin-bottom:4px;font-family:${LC.font};">${token.name}</div>
+        <div style="font-size:10px;color:${LC.text};font-family:${LC.font};line-height:1.5;">
+          ${isShip
+            ? "All ranged attacks against this vessel are now <strong>Opposed Tasks</strong> (defender rolls Daring + Conn, assisted by Engines + Conn)."
+            : "All ranged attacks against this character are now <strong>Opposed Tasks</strong> (defender rolls Control + Security)."}
+        </div>`),
+      speaker: ChatMessage.getSpeaker({ token }),
+    });
+  }
+
   static async _clearHullDecalsForDestruction(token) {
     if (!token) return;
     try { await clearHullDecals(token); }
@@ -11374,18 +11532,7 @@ export class CombatHUD {
         : `This ship is held in a tractor beam by ${tractorState.sourceName}.`;
       row.appendChild(this._statusBadge("🔗", isSource ? `Tractoring` : `Tractored`, beamDesc, isSource, async () => {
         if (!isSource) return; // Only source can release
-        const targetTok  = canvas.tokens?.get(tractorState.targetTokenId);
-        const sourceName = token?.name ?? tractorState.sourceName ?? "Ship";
-        await CombatHUD.releaseTractorBeam(token, targetTok);
-        ChatMessage.create({
-          content: lcarsCard("🔗 TRACTOR BEAM RELEASED", LC.textDim, `
-            <div style="font-size:12px;font-weight:700;color:${LC.tertiary};
-              margin-bottom:4px;font-family:${LC.font};">${sourceName}</div>
-            <div style="font-size:13px;color:${LC.text};font-family:${LC.font};">
-              Tractor beam disengaged from ${tractorState.targetName}.
-            </div>`),
-          speaker: { alias: "STA2e Toolkit" },
-        });
+        await this._hudReleaseTractor(token);
         this._refresh();
       }));
       hasAny = true;
@@ -11403,14 +11550,7 @@ export class CombatHUD {
     // Shields Lowered badge
     if (isShip && CombatHUD.getShieldsLowered(token?.actor)) {
       row.appendChild(this._statusBadge("🛡️", "Shields Down", "Shields lowered — click to restore", true, async () => {
-        const a   = token?.actor;
-        const doc = a.isToken && a.token && !a.token.isLinked
-          ? a.token : a.isToken ? (game.actors.get(a.id ?? a._id) ?? a) : a;
-        const savedValue = CombatHUD.getShieldsSavedMax(a) ?? 0;
-        const savedMax2  = doc?.getFlag("sta2e-toolkit", "shieldsSavedMax2") ?? savedValue;
-        await CombatHUD.setShieldsLowered(a, false);
-        await doc?.unsetFlag("sta2e-toolkit", "shieldsSavedMax2").catch(() => {});
-        await a.update({ "system.shields.max": savedMax2, "system.shields.value": Math.min(savedValue, savedMax2) });
+        await this._hudRestoreShields(token?.actor);
         this._refresh();
       }));
       hasAny = true;
@@ -11462,23 +11602,9 @@ export class CombatHUD {
         continue;
       }
 
-      let badgeLabel = def.label;
-      if (key === "scan-for-weakness") {
-        const scanStates = getScanForWeaknessStatesFromTarget(token);
-        if (scanStates.length === 1) {
-          badgeLabel = `${def.label} (from ${scanStates[0].sourceName})`;
-        } else if (scanStates.length > 1) {
-          const names = Array.from(new Set(scanStates.map(state => state.sourceName).filter(Boolean)));
-          const summary = names.length <= 2 ? names.join(", ") : `${names[0]} + ${names.length - 1} more`;
-          badgeLabel = `${def.label} (${scanStates.length} sources: ${summary})`;
-        }
-      }
+      const badgeLabel = this._hudConditionLabel(token, key);
       row.appendChild(this._statusBadge(null, badgeLabel, def.description, false, async () => {
-        if (key === "scan-for-weakness") {
-          await clearScanForWeaknessStatesFromTarget(token);
-        } else {
-          await removeCondition(token, key);
-        }
+        await this._hudClearCondition(token, key);
         this._refresh();
       }));
       hasAny = true;
@@ -11531,11 +11657,7 @@ export class CombatHUD {
             clearBtn.addEventListener("click", async (e) => {
               e.stopPropagation();
               try {
-                const td = token.document ?? token;
-                const cur = td.getFlag(MODULE, "treatedInjuries") ?? [];
-                const upd = cur.filter(id => id !== inj.id);
-                if (upd.length === 0) await td.unsetFlag(MODULE, "treatedInjuries");
-                else await td.setFlag(MODULE, "treatedInjuries", upd);
+                await this._hudClearTreated(token, inj.id);
                 this._refresh();
               } catch(e2) { console.warn("STA2e Toolkit | treatedInjuries clear error:", e2); }
             });
@@ -11595,26 +11717,7 @@ export class CombatHUD {
       });
       coverBtn.addEventListener("click", async () => {
         try {
-          if (isCoverActive) {
-            await coverTokenDoc.unsetFlag(MODULE, "coverActive");
-            ChatMessage.create({
-              content: `<b>${token.name}</b> leaves cover.`,
-              speaker: ChatMessage.getSpeaker({ token }),
-            });
-          } else {
-            await coverTokenDoc.setFlag(MODULE, "coverActive", true);
-            ChatMessage.create({
-              content: lcarsCard("🪨 COVER", LC.secondary, `
-                <div style="font-size:11px;font-weight:700;color:${LC.tertiary};
-                  margin-bottom:4px;font-family:${LC.font};">${token.name}</div>
-                <div style="font-size:10px;color:${LC.text};font-family:${LC.font};line-height:1.5;">
-                  ${isShip
-                    ? "All ranged attacks against this vessel are now <strong>Opposed Tasks</strong> (defender rolls Daring + Conn, assisted by Engines + Conn)."
-                    : "All ranged attacks against this character are now <strong>Opposed Tasks</strong> (defender rolls Control + Security)."}
-                </div>`),
-              speaker: ChatMessage.getSpeaker({ token }),
-            });
-          }
+          await this._hudToggleCover(token, isShip);
           this._refresh();
         } catch(e) {
           console.warn("STA2e Toolkit | Could not toggle coverActive flag:", e);
@@ -11670,7 +11773,7 @@ export class CombatHUD {
         aidBtn.title = "First Aid task succeeded — remove Stunned condition";
         aidBtn.addEventListener("click", async (e) => {
           e.stopPropagation();
-          await removeCondition(token, "stun");
+          await this._hudGroundCondition(token, "aid-stun");
           this._refresh();
         });
         btnRow.appendChild(aidBtn);
@@ -11684,8 +11787,7 @@ export class CombatHUD {
         aidBtn.title = "First Aid task succeeded — character stabilized, remove Dying condition";
         aidBtn.addEventListener("click", async (e) => {
           e.stopPropagation();
-          await removeCondition(token, "dying");
-          await CombatHUD._removeDyingSplashFX(token);
+          await this._hudGroundCondition(token, "aid-dying");
           this._refresh();
         });
         btnRow.appendChild(aidBtn);
@@ -11697,10 +11799,7 @@ export class CombatHUD {
         dieBtn.title = "No treatment received — character dies";
         dieBtn.addEventListener("click", async (e) => {
           e.stopPropagation();
-          await removeCondition(token, "dying");
-          await CombatHUD._removeDyingSplashFX(token);
-          await addCondition(token, "dead");
-          CombatHUD._applyDeathSplashFX(token);
+          await this._hudGroundCondition(token, "dies");
           this._refresh();
         });
         btnRow.appendChild(dieBtn);
@@ -11714,8 +11813,7 @@ export class CombatHUD {
         clearBtn.title = "Remove Dead condition (resurrection / GM correction)";
         clearBtn.addEventListener("click", async (e) => {
           e.stopPropagation();
-          await removeCondition(token, "dead");
-          await CombatHUD._removeDeathSplashFX(token);
+          await this._hudGroundCondition(token, "clear-dead");
           this._refresh();
         });
         btnRow.appendChild(clearBtn);
@@ -17894,9 +17992,35 @@ function scanForWeaknessCardHtml(rawState) {
         Applies to the next attack from ${escapeHtml(state.sourceName)} against ${escapeHtml(state.targetName)}.
       </div>`;
 
+  // A consumed card is finished: its controls give way to what was applied.
+  if (state.consumed) {
+    const by = escapeHtml(state.consumedBy ?? state.sourceName);
+    const effect = escapeHtml(scanForWeaknessEffectLabel(state));
+    const hit = state.consumedOnHit !== false;
+    return lcarsCard(
+      hit ? "Scan for Weakness - Applied" : "Scan for Weakness - Spent",
+      hit ? LC.green : LC.textDim,
+      `<div style="font-size:11px;font-weight:700;color:${LC.tertiary};
+          margin-bottom:5px;font-family:${LC.font};">
+        ${escapeHtml(state.sourceName)} -> ${escapeHtml(state.targetName)}
+      </div>
+      <div style="padding:5px 8px;border-left:3px solid ${hit ? LC.green : LC.textDim};
+          background:rgba(255,255,255,0.04);font-size:11px;color:${LC.text};
+          font-family:${LC.font};line-height:1.5;">
+        ${hit
+          ? `✓ Applied <strong style="color:${LC.green};">${effect}</strong> to ${by}'s
+             attack on ${escapeHtml(state.targetName)}.`
+          : `Spent on ${by}'s attack on ${escapeHtml(state.targetName)}, which missed —
+             <strong>${effect}</strong> had no effect.`}
+      </div>
+      <div style="margin-top:4px;font-size:9px;color:${LC.textDim};font-family:${LC.font};
+          text-transform:uppercase;letter-spacing:0.08em;">Completed</div>`
+    );
+  }
+
   return lcarsCard(
-    state.consumed ? "Scan for Weakness - Consumed" : "Scan for Weakness - Active",
-    state.consumed ? LC.textDim : LC.primary,
+    "Scan for Weakness - Active",
+    LC.primary,
     `<div style="font-size:11px;font-weight:700;color:${LC.tertiary};
         margin-bottom:5px;font-family:${LC.font};">
       ${escapeHtml(state.sourceName)} -> ${escapeHtml(state.targetName)}
@@ -18098,17 +18222,7 @@ export async function applyDefenseModeForOfficer(shipActor, shipToken, condition
     ? "Conn officer may assist the next attack roll."
     : "Incoming attacks against this vessel are now Opposed Tasks. Expires next turn.";
 
-  const confirmed = await foundry.applications.api.DialogV2.confirm({
-    window:  { title: label },
-    content: `<p style="font-family:${LC.font};font-size:11px;
-      color:${LC.text};padding:4px 0;">
-      Did the <strong>${label}</strong> task succeed for
-      <strong>${shipActor?.name ?? "the ship"}</strong>?
-    </p>`,
-    yes: { label: "Yes — Apply", icon: "fas fa-check", default: true },
-    no:  { label: "No",          icon: "fas fa-times" },
-  });
-  if (!confirmed) return;
+  if (!await _confirmDefenseSwitch(shipToken, conditionKey)) return;
 
   await addCondition(shipToken, conditionKey);
   try {
@@ -19846,45 +19960,7 @@ export async function handleOfficerTaskResult(taskKey, shipActor, shipToken, off
       });
       return;
     }
-    const shieldPayload = encodeURIComponent(JSON.stringify({
-      actorId: shipActor.id, tokenId: shipToken?.id ?? null,
-      baseRestore: engDept, maxShield, actorName: shipActor.name, spendPool,
-    }));
-    ChatMessage.create({
-      flags: { "sta2e-toolkit": { regenShieldCard: true } },
-      content: lcarsCard("🛡️ REGEN SHIELDS — SUCCESS", LC.green, `
-        <div style="font-size:12px;font-weight:700;color:${LC.tertiary};
-          margin-bottom:4px;font-family:${LC.font};">${shipActor.name}</div>
-        <div style="font-size:11px;color:${LC.text};font-family:${LC.font};margin-bottom:8px;">
-          Restores <strong style="color:${LC.green};">${engDept}</strong> shields
-          (Engineering dept). Spend 1 ${spendLabel} for +2 more (Repeatable).
-        </div>
-        <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
-          <label style="font-size:9px;color:${LC.textDim};font-family:${LC.font};
-            text-transform:uppercase;letter-spacing:0.08em;white-space:nowrap;">
-            ${spendLabel} Spent
-          </label>
-          <input class="sta2e-shield-threat" type="number" min="0" value="0"
-            style="width:60px;padding:3px 6px;background:${LC.bg};
-              border:1px solid ${LC.border};border-radius:2px;
-              color:${LC.tertiary};font-size:14px;font-weight:700;
-              font-family:${LC.font};text-align:center;" />
-          <span class="sta2e-shield-total"
-            style="font-size:11px;color:${LC.textDim};font-family:${LC.font};">
-            = ${engDept} shields
-          </span>
-        </div>
-        <button class="sta2e-apply-shields"
-          data-payload="${shieldPayload}"
-          style="width:100%;padding:5px;background:rgba(0,200,100,0.12);
-            border:1px solid ${LC.green};border-radius:2px;
-            color:${LC.green};font-size:10px;font-weight:700;
-            letter-spacing:0.08em;text-transform:uppercase;
-            cursor:pointer;font-family:${LC.font};">
-          🛡️ APPLY SHIELDS → ${shipActor.name}
-        </button>`),
-      speaker: { alias: "STA2e Toolkit" },
-    });
+    await _postRegenShieldCard(shipActor, shipToken, { baseRestore: engDept, maxShield, spendPool });
     return;
   }
 
@@ -20781,6 +20857,79 @@ function _onRenderChatMessageHTML(message, html) {
           salvoMode,
         };
 
+        // ── Opposed intercept — the same check ordinary fire makes. A target
+        // in Evasive Action / Defensive Fire / Cover / Point Defense turns the
+        // attack into an opposed task; the Direct assist stays pending on the
+        // tactical station, so the attacker's roller still picks it up.
+        const opposed = await checkOpposedTaskForTokens(
+          weapon.name, tokenObj,
+          targetToken ? [targetToken] : Array.from(game.user.targets ?? []),
+          { weapon, config },
+        );
+        if (opposed.proceed === "pending") {
+          const defenderToken = canvas.tokens?.get(opposed.defenderTokenId);
+          const attackPatternPenalty = _shipAttackPatternDifficultyReduction(defenderToken);
+          const starter = game.sta2eToolkit?.startStarshipCombatOpposedTask;
+          if (starter && defenderToken?.actor) {
+            await starter({
+              taskName: `Attack - ${weapon.name}`,
+              attackerActorId: shipActor.id,
+              attackerTokenId: tokenObj?.id ?? shipTokenId ?? null,
+              defenderActorId: defenderToken.actor.id,
+              defenderTokenId: defenderToken.id,
+              defenseType: opposed.defMode,
+              pointDefenseActive: !!opposed.pointDefenseActive,
+              pointDefensePenalty: Number(opposed.pointDefensePenalty ?? 0),
+              weaponContext: weaponCtx,
+              hasTargetingSolution: hasTS,
+              hasRapidFireTorpedo: hasRFT,
+              hasAttackPattern: hasAP,
+              helmOfficer,
+              attackRunActive,
+              attackerOfficer: officer,
+              attackerStationId: "tactical",
+              cumbersomePenalty: _weaponQualityFlag(weapon, "cumbersome") ? 1 : 0,
+              attackPatternPenalty,
+            });
+            return;
+          }
+          if (!game.user.isGM && !game.user.can?.("SETTINGS_MODIFY")) {
+            ui.notifications.warn("STA2e Toolkit: The target is defending — the GM must start this opposed attack.");
+            return;
+          }
+          const defLabel = opposed.defMode === "evasive-action" ? "Evasive Action"
+                         : opposed.defMode === "defensive-fire"  ? "Defensive Fire"
+                         : opposed.defMode === "point-defense"   ? "Point Defense" : "Cover";
+          await game.settings.set("sta2e-toolkit", "pendingOpposedTask", {
+            taskId:          `${tokenObj?.id ?? shipActor.id}-${Date.now()}`,
+            attackerUserId:  getActorRollUserId(shipActor),
+            attackerTokenId: tokenObj?.id ?? null,
+            attackerActorId: shipActor.id,
+            isNpcAttacker:   false,
+            defMode:         opposed.defMode,
+            pointDefenseActive: !!opposed.pointDefenseActive,
+            pointDefensePenalty: Number(opposed.pointDefensePenalty ?? 0),
+            weaponName:      weapon.name,
+            attackPatternPenalty,
+            smallCraftPenalty: smallCraftDifficultyPenalty(shipActor, defenderToken?.actor),
+            concealmentPenalty: _concealmentPenalty(defenderToken),
+            rollerOpts: {
+              hasTargetingSolution: hasTS,
+              hasRapidFireTorpedo:  hasRFT,
+              weaponContext:        weaponCtx,
+              stationId:            "tactical",
+              officer,
+              hasAttackPattern:     hasAP,
+              helmOfficer,
+              attackRunActive,
+              cumbersomePenalty:    _weaponQualityFlag(weapon, "cumbersome") ? 1 : 0,
+              taskLabel:            `Attack — ${weapon.name}`,
+              taskContext:          `Opposed — ${defLabel}${commanderName ? ` · Directed by ${commanderName}` : ""}`,
+            },
+          });
+          return;
+        }
+
         openPlayerRoller(shipActor, tokenObj, {
           stationId:            "tactical",
           officer,
@@ -21491,6 +21640,7 @@ function _onRenderChatMessageHTML(message, html) {
             const usedFlagMap = {
               talent:        "talentRerollUsed",
               advisor:       "advisorRerollUsed",
+              testingTheory: "testingTheoryRerollUsed",
               system:        "systemRerollUsed",
               shipTalent:    "shipTalentRerollUsed",
               detReroll:     "detRerollUsed",
@@ -21657,7 +21807,7 @@ function _onRenderChatMessageHTML(message, html) {
             ? Math.max(0, Number(_defensePool === "threat" ? payload.traitBonusThreat : payload.traitBonusMomentum) || 0)
             : 0;
           const _defenderBonusMomentum = _defenseSpeciesBonus
-            + showOffBonusMomentum(payload, passed)
+            + (showOffBonusMomentum(payload, passed) + theoryIntoPracticeBonusMomentum(payload, passed))
             + callOutTargetsBonusMomentum(payload, passed)
             + planOfActionBonusMomentum(payload.appliedTraitEffects ?? [], _defenseRollingActor ?? game.actors.get(actorId))
             + flightControllerBonusMomentum(payload, passed)
@@ -21714,7 +21864,7 @@ function _onRenderChatMessageHTML(message, html) {
         const _trackerOwner = (groundMode ? (tokenObj?.actor ?? game.actors.get(actorId)) : shipActor) ?? null;
         const _trackerCharActor = game.actors.get(actorId) ?? null;
         const _trackerSpeciesBonus = _speciesBonusFor(_speciesActor);
-        const _trackerShowOffBonus = showOffBonusMomentum(payload, passed);
+        const _trackerShowOffBonus = (showOffBonusMomentum(payload, passed) + theoryIntoPracticeBonusMomentum(payload, passed));
         const _trackerCallOutTargetsBonus = callOutTargetsBonusMomentum(payload, passed);
         const _trackerPlanOfActionBonus = passed
           ? planOfActionBonusMomentum(payload.appliedTraitEffects ?? [], _trackerCharActor ?? shipActor)
@@ -21819,6 +21969,11 @@ function _onRenderChatMessageHTML(message, html) {
           trackerMessageId: _trackerMessageId,
           trackerBanked: _trackerBanked,
           trackerFloat:  _trackerFloat,
+          // Where the card's "+ Add Bonus Momentum" key sends a bonus the roller
+          // missed: the same owner and pool this roll's tracker uses.
+          // Defense rolls generate nothing of their own, so they get no key.
+          bonusOwnerActorId: noPoolButton ? null : (_trackerOwner?.id ?? null),
+          bonusPool:         _trackerPool,
         };
         await message.update({
           content: buildPlayerRollCardHtml(confirmedRollData),
@@ -22104,7 +22259,7 @@ function _onRenderChatMessageHTML(message, html) {
             // Andorian Intense — check the character actor (PC making the roll),
             // never the ship actor.
             const _shipSpeciesBonus = _speciesBonusFor(_speciesActor);
-            const _shipShowOffBonus = showOffBonusMomentum(payload, passed);
+            const _shipShowOffBonus = (showOffBonusMomentum(payload, passed) + theoryIntoPracticeBonusMomentum(payload, passed));
             const _shipCallOutTargetsBonus = callOutTargetsBonusMomentum(payload, passed);
             const _shipPlanOfActionBonus = passed ? planOfActionBonusMomentum(payload.appliedTraitEffects ?? [], game.actors.get(actorId) ?? shipActor) : 0;
             const _shipChiefMedicalBonus = chiefMedicalOfficerBonusMomentum(payload, passed);
@@ -23663,14 +23818,33 @@ function _onRenderChatMessageHTML(message, html) {
     const totalEl  = html.querySelector(".sta2e-shield-total");
     const applyBtn = html.querySelector(".sta2e-apply-shields");
     if (threatEl && totalEl && applyBtn) {
-      const base = JSON.parse(decodeURIComponent(applyBtn.dataset.payload)).baseRestore ?? 0;
+      const payload = JSON.parse(decodeURIComponent(applyBtn.dataset.payload));
+      const base = payload.baseRestore ?? 0;
+      const bonusEl = html.querySelector(".sta2e-shield-bonus");
+      const availEl = html.querySelector(".sta2e-shield-avail");
+      const spendPool = payload.spendPool ?? "momentum";
       const update = () => {
-        const bonus = Math.max(0, parseInt(threatEl.value) || 0) * 2;
-        totalEl.textContent = `= ${base + bonus} shields`;
-        totalEl.style.color = bonus > 0 ? "var(--sta2e-tertiary,#ffcc66)" : "var(--sta2e-text-dim,#888)";
+        const spend = Math.max(0, parseInt(threatEl.value) || 0);
+        const extra = spend * 2;
+        totalEl.textContent = `= ${base + extra} shields`;
+        totalEl.style.color = extra > 0 ? "var(--sta2e-tertiary,#ffcc66)" : "var(--sta2e-text-dim,#888)";
+        if (availEl) {
+          const f = _regenShieldFunds(payload.actorId, spendPool, parseInt(bonusEl?.value) || 0);
+          const parts = [];
+          if (f.float > 0) parts.push(`Overflow ${f.float}`);
+          if (f.trackerBonus + f.manualBonus > 0) parts.push(`Bonus ${f.trackerBonus + f.manualBonus}`);
+          parts.push(`${CombatHUD.poolDisplayName(spendPool)} pool ${f.pool}`);
+          const total = f.float + f.trackerBonus + f.manualBonus + f.pool;
+          availEl.textContent = `Available: ${parts.join(" · ")}`;
+          availEl.style.color = spend > total ? "var(--sta2e-red,#ff4444)" : "";
+        }
       };
-      threatEl.addEventListener("input", update);
-      threatEl.addEventListener("mousedown", e => e.stopPropagation());
+      for (const el of [threatEl, bonusEl]) {
+        if (!el) continue;
+        el.addEventListener("input", update);
+        el.addEventListener("mousedown", e => e.stopPropagation());
+      }
+      update();
     }
   }
   if (game.user.isGM && message.flags?.["sta2e-toolkit"]?.regenShieldCard) {
@@ -23688,23 +23862,36 @@ function _onRenderChatMessageHTML(message, html) {
           const restore   = (payload.baseRestore ?? 0) + (spend * 2);
           const current   = actor.system?.shields?.value ?? 0;
           const newVal    = Math.min(payload.maxShield ?? actor.system?.shields?.max ?? 0, current + restore);
-          if (spend > 0) {
-            const available = readPool(spendPool);
-            if (available < spend) {
-              ui.notifications.warn(`STA2e Toolkit: Not enough ${spendLabel} to regenerate shields (need ${spend}; have ${available}).`);
-              return;
-            }
+          const bonusEl   = btn.closest(".chat-message")?.querySelector(".sta2e-shield-bonus");
+          // Draw the spend from the overflow tracker (float, then its bonus),
+          // then the typed bonus, then the pool — the spend panel's order.
+          const funds = _regenShieldFunds(payload.actorId ?? actor.id, spendPool, parseInt(bonusEl?.value ?? "0") || 0);
+          let left = spend;
+          const floatUsed = Math.min(left, funds.float);        left -= floatUsed;
+          const trackerBonusUsed = Math.min(left, funds.trackerBonus); left -= trackerBonusUsed;
+          const manualUsed = Math.min(left, funds.manualBonus); left -= manualUsed;
+          const poolUsed = left;
+          if (poolUsed > funds.pool) {
+            const have = funds.float + funds.trackerBonus + funds.manualBonus + funds.pool;
+            ui.notifications.warn(`STA2e Toolkit: Not enough ${spendLabel} to regenerate shields (need ${spend}; have ${have}).`);
+            return;
           }
           btn.disabled = true; btn.textContent = "✓ Applied"; btn.style.opacity = "0.5";
           if (threatEl) threatEl.disabled = true;
-          if (spend > 0) {
-            const spent = await adjustPool(spendPool, -spend, { source: "regenShields", token: tok });
+          if (bonusEl) bonusEl.disabled = true;
+          if (poolUsed > 0) {
+            const spent = await adjustPool(spendPool, -poolUsed, { source: "regenShields", token: tok });
             if (!spent) {
               btn.disabled = false; btn.textContent = "🛡️ APPLY SHIELDS"; btn.style.opacity = "1";
               if (threatEl) threatEl.disabled = false;
+              if (bonusEl) bonusEl.disabled = false;
               ui.notifications.warn(`STA2e Toolkit: Could not spend ${spendLabel}; shields were not changed.`);
               return;
             }
+          }
+          if (funds.trackerId && (floatUsed > 0 || trackerBonusUsed > 0)) {
+            const mod = await import("../momentum-tracker.js");
+            await mod.decrementTracker(funds.trackerId, { float: floatUsed, bonus: trackerBonusUsed });
           }
           // Consume Reserve Power — Regen Shields spends it
           await CombatHUD.clearReservePower(actor);

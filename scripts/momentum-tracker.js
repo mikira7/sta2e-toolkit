@@ -70,6 +70,16 @@ function buildTrackerCardHtml({ float, bonus, versatile = 0, pool, ownerActorNam
       ✍ Create Trait (2 Momentum)
     </button>`;
 
+  const addBonusBtnHtml = `
+    <button class="sta2e-tracker-add-bonus"
+      data-message-id="${messageId ?? ""}"
+      style="margin-top:6px;width:100%;padding:4px 8px;background:rgba(255,204,102,0.08);
+        border:1px solid ${tertiary};border-radius:2px;cursor:pointer;
+        font-family:${font};font-size:9px;font-weight:700;color:${tertiary};
+        letter-spacing:0.1em;text-transform:uppercase;">
+      + Add Bonus Momentum
+    </button>`;
+
   const body = `
       <div style="padding:8px 10px;">
         <div style="display:flex;align-items:center;flex-wrap:wrap;margin-bottom:5px;">
@@ -83,6 +93,7 @@ function buildTrackerCardHtml({ float, bonus, versatile = 0, pool, ownerActorNam
           ${bonus > 0 ? `<br><span style="color:${tertiary};">Bonus</span> is non-bankable (e.g. the Intense or Patient species ability) — spend or it expires.` : ""}
           ${versatile > 0 ? `<br><span style="color:${LC.primary ?? "#ff9900"};">Versatile</span>${weaponName ? ` (${weaponName})` : ""} — spend on Extra Damage, Devastating, or Trait Creation only.` : ""}
         </div>
+        ${addBonusBtnHtml}
         ${createTraitBtnHtml}
         ${endBtnHtml}
       </div>`;
@@ -384,7 +395,9 @@ export function getActiveTracker(ownerActorId) {
   for (let i = msgs.length - 1; i >= 0; i--) {
     const t = msgs[i].getFlag(MODULE, "overflowTracker");
     if (!t || t.ownerActorId !== ownerActorId) continue;
-    if ((t.float | 0) <= 0 && (t.bonus | 0) <= 0 && (t.versatile | 0) <= 0) continue;
+    // An empty card opened by hand (openOverflowTracker) still counts, so a
+    // bonus added afterwards lands on it rather than posting a second card.
+    if (!t.manual && (t.float | 0) <= 0 && (t.bonus | 0) <= 0 && (t.versatile | 0) <= 0) continue;
     return msgs[i];
   }
   return null;
@@ -541,9 +554,302 @@ function wireTrackerCard(message, html) {
   }
 }
 
+// ─── Opening a card by hand ──────────────────────────────────────────────────
+
+/** Scroll the chat log to a message and flash it, opening the chat tab first. */
+function revealMessage(messageId) {
+  try { ui.sidebar?.changeTab?.("chat", "primary"); } catch { /* older sidebar API */ }
+  setTimeout(() => {
+    const li = document.querySelector(`#chat .chat-message[data-message-id="${messageId}"]`)
+      ?? document.querySelector(`.chat-message[data-message-id="${messageId}"]`);
+    if (!li) return;
+    li.scrollIntoView({ block: "center", behavior: "smooth" });
+    li.animate?.([{ outline: "2px solid #ffcc66" }, { outline: "2px solid transparent" }],
+      { duration: 1400, iterations: 2 });
+  }, 150);
+}
+
+/**
+ * Bring up an actor's Momentum Overflow card: its live card if it has one,
+ * otherwise a new, empty card (marked `manual` so it is not treated as spent)
+ * to put bonus Momentum on or create a trait from. Self-routes to the active
+ * GM like createTracker.
+ */
+export async function openOverflowTracker({ ownerActorId, pool = "momentum", speakerTokenId = null } = {}) {
+  const owner = ownerActorId ? game.actors.get(ownerActorId) : null;
+  if (!owner) return false;
+  const live = getActiveTracker(ownerActorId);
+  const lt = live?.getFlag(MODULE, "overflowTracker");
+  if (live && (!lt?.pool || lt.pool === pool)) { revealMessage(live.id); return true; }
+
+  const trackerData = {
+    float: 0, bonus: 0, versatile: 0, pool,
+    bankedToPool: 0,
+    weaponName: null,
+    ownerActorId: owner.id,
+    ownerActorName: owner.name ?? "",
+    taskRollId: null,
+    generatedAt: Date.now(),
+    manual: true,
+  };
+  if (!game.user.isGM) {
+    game.socket.emit(`module.${MODULE}`, { action: "createOverflowTracker", trackerData, speakerTokenId });
+    try { ui.sidebar?.changeTab?.("chat", "primary"); } catch { /* older sidebar API */ }
+    return true;
+  }
+  const speakerToken = speakerTokenId ? (canvas.tokens?.get(speakerTokenId) ?? null) : null;
+  const msg = await _gmCreateTracker(trackerData, speakerToken);
+  if (msg) revealMessage(msg.id);
+  return !!msg;
+}
+
+// ─── Manual bonus Momentum ───────────────────────────────────────────────────
+
+/**
+ * Add non-bankable bonus Momentum the roller did not detect (a talent, a GM
+ * ruling) to an actor's overflow tracker: the live tracker if there is one,
+ * otherwise a new tracker holding just the bonus. Both writes self-route to
+ * the active GM, so any user may call this.
+ */
+export async function addBonusMomentum({ ownerActorId, pool = "momentum", amount = 0, trackerMessageId = null, speakerTokenId = null } = {}) {
+  amount = Math.max(0, amount | 0);
+  if (!amount || !ownerActorId) return false;
+  let msg = trackerMessageId ? game.messages.get(trackerMessageId) : null;
+  if (!msg?.getFlag(MODULE, "overflowTracker")) msg = getActiveTracker(ownerActorId);
+  const t = msg?.getFlag(MODULE, "overflowTracker");
+  if (t && (!t.pool || t.pool === pool)) {
+    await setTrackerBucket(msg.id, { bonus: (t.bonus | 0) + amount });
+    return true;
+  }
+  const owner = game.actors.get(ownerActorId);
+  if (!owner) return false;
+  const speakerToken = speakerTokenId ? (canvas.tokens?.get(speakerTokenId) ?? null) : null;
+  await createTracker(owner, { bonus: amount, pool, speakerToken });
+  return true;
+}
+
+/** Ask how much bonus Momentum to add. Resolves to a positive integer or null. */
+async function promptBonusAmount(poolWord = "Momentum") {
+  const LC = getLC();
+  let amount = null;
+  const result = await foundry.applications.api.DialogV2.wait({
+    window: { title: `Add Bonus ${poolWord}` },
+    content: `
+      <div style="font-family:${LC.font ?? "inherit"};padding:4px 0;display:flex;flex-direction:column;gap:6px;">
+        <div style="font-size:11px;line-height:1.5;">
+          Bonus ${poolWord} the roller didn't add (a talent, an ability, a GM ruling).
+          It can't be banked — spend it on this action or it expires.
+        </div>
+        <label style="display:flex;align-items:center;gap:8px;font-size:11px;">
+          Amount <input type="number" name="bonus" value="1" min="1" style="width:60px;" autofocus>
+        </label>
+      </div>`,
+    buttons: [
+      {
+        action: "add", label: "Add", icon: "fas fa-plus", default: true,
+        callback: (_ev, btn, dlg) => {
+          const el = dlg.element ?? btn.closest(".app");
+          amount = Math.max(0, parseInt(el?.querySelector("input[name='bonus']")?.value) || 0);
+        },
+      },
+      { action: "cancel", label: "Cancel", icon: "fas fa-times" },
+    ],
+  });
+  return result === "add" && amount > 0 ? amount : null;
+}
+
+/**
+ * Free-standing "add bonus Momentum" prompt, for the pool widget: pick whose
+ * overflow tracker takes it, the pool and the amount. Candidates are the owners
+ * of recent overflow trackers (the latest first, so the usual case is one
+ * click), the user's controlled tokens and their own character. The bonus goes
+ * through addBonusMomentum, which tops up that actor's live tracker card or
+ * posts a new one.
+ */
+export async function promptAddBonusMomentum() {
+  const LC = getLC();
+  const candidates = [];
+  const seen = new Set();
+  const add = (actor, note) => {
+    if (!actor?.id || seen.has(actor.id)) return;
+    seen.add(actor.id);
+    candidates.push({ id: actor.id, label: note ? `${actor.name} — ${note}` : actor.name });
+  };
+  const msgs = game.messages?.contents ?? [];
+  let defaultPool = null;
+  for (let i = msgs.length - 1; i >= 0 && candidates.length < 6; i--) {
+    const t = msgs[i].getFlag(MODULE, "overflowTracker");
+    if (!t?.ownerActorId) continue;
+    const live = (t.float | 0) > 0 || (t.bonus | 0) > 0 || (t.versatile | 0) > 0;
+    if (!defaultPool && live) defaultPool = t.pool ?? null;
+    add(game.actors.get(t.ownerActorId), live ? "open tracker" : "recent roll");
+  }
+  for (const tok of canvas?.tokens?.controlled ?? []) add(tok.actor ? game.actors.get(tok.actor.id) ?? tok.actor : null, "selected");
+  add(game.user.character, "your character");
+  if (!candidates.length) {
+    ui.notifications.warn("STA2e Toolkit: No actor to give bonus Momentum to — make a roll or select a token first.");
+    return false;
+  }
+
+  const pools = [["momentum", "Momentum"]];
+  if (game.user.isGM) pools.push(["threat", "Threat"]);
+  pools.push(["alliedNpcMomentum", "Allied NPC Momentum"]);
+  const pick = defaultPool && pools.some(([k]) => k === defaultPool) ? defaultPool : "momentum";
+
+  let choice = null;
+  const result = await foundry.applications.api.DialogV2.wait({
+    window: { title: "Add Bonus Momentum" },
+    content: `
+      <div style="font-family:${LC.font ?? "inherit"};padding:4px 0;display:flex;flex-direction:column;gap:8px;">
+        <div style="font-size:11px;line-height:1.5;">
+          Bonus Momentum the dice roller doesn't add on its own (a talent, an ability,
+          a GM ruling). It goes on that actor's Momentum Overflow card and can't be
+          banked — spend it on this action or it expires.
+        </div>
+        <label style="display:flex;align-items:center;gap:8px;font-size:11px;">
+          <span style="min-width:52px;">For</span>
+          <select name="owner" style="flex:1;">
+            ${candidates.map(c => `<option value="${c.id}">${escapeHtml(c.label)}</option>`).join("")}
+          </select>
+        </label>
+        <label style="display:flex;align-items:center;gap:8px;font-size:11px;">
+          <span style="min-width:52px;">Pool</span>
+          <select name="pool" style="flex:1;">
+            ${pools.map(([k, l]) => `<option value="${k}" ${k === pick ? "selected" : ""}>${l}</option>`).join("")}
+          </select>
+        </label>
+        <label style="display:flex;align-items:center;gap:8px;font-size:11px;">
+          <span style="min-width:52px;">Amount</span>
+          <input type="number" name="bonus" value="1" min="1" style="width:60px;" autofocus>
+        </label>
+        <div style="font-size:10px;opacity:0.75;line-height:1.4;">
+          No overflow card showing? <strong>Open Card</strong> brings up this actor's card,
+          or posts an empty one to work from.
+        </div>
+      </div>`,
+    buttons: [
+      {
+        action: "open", label: "Open Card", icon: "fas fa-comment-dots",
+        callback: (_ev, btn, dlg) => {
+          const el = dlg.element ?? btn.closest(".app");
+          choice = {
+            ownerActorId: el?.querySelector("select[name='owner']")?.value ?? null,
+            pool: el?.querySelector("select[name='pool']")?.value ?? "momentum",
+            amount: 0,
+          };
+        },
+      },
+      {
+        action: "add", label: "Add Bonus", icon: "fas fa-plus", default: true,
+        callback: (_ev, btn, dlg) => {
+          const el = dlg.element ?? btn.closest(".app");
+          choice = {
+            ownerActorId: el?.querySelector("select[name='owner']")?.value ?? null,
+            pool: el?.querySelector("select[name='pool']")?.value ?? "momentum",
+            amount: Math.max(0, parseInt(el?.querySelector("input[name='bonus']")?.value) || 0),
+          };
+        },
+      },
+      { action: "cancel", label: "Cancel", icon: "fas fa-times" },
+    ],
+  });
+  if (result === "open" && choice?.ownerActorId) {
+    return openOverflowTracker({ ownerActorId: choice.ownerActorId, pool: choice.pool });
+  }
+  if (result !== "add" || !choice?.ownerActorId || !choice.amount) return false;
+  const ok = await addBonusMomentum(choice);
+  if (ok) {
+    const word = choice.pool === "threat" ? "Threat" : "Momentum";
+    ui.notifications.info(`STA2e Toolkit: +${choice.amount} bonus ${word} added to ${game.actors.get(choice.ownerActorId)?.name ?? "the"} overflow tracker.`);
+    try { ui.sidebar?.changeTab?.("chat", "primary"); } catch { /* older sidebar API */ }
+  }
+  return ok;
+}
+
+function poolWordFor(pool) {
+  return pool === "threat" ? "Threat" : "Momentum";
+}
+
+function wireTrackerAddBonus(message, html) {
+  const tracker = message?.getFlag?.(MODULE, "overflowTracker");
+  const btn = tracker ? html.querySelector(".sta2e-tracker-add-bonus") : null;
+  if (!btn || btn.dataset.wired === "1") return;
+  btn.dataset.wired = "1";
+  const owner = game.actors.get(tracker.ownerActorId);
+  if (!game.user.isGM && !owner?.isOwner && !message.isAuthor) { btn.style.display = "none"; return; }
+  btn.addEventListener("click", async ev => {
+    ev.preventDefault(); ev.stopPropagation();
+    const amount = await promptBonusAmount(poolWordFor(tracker.pool));
+    if (!amount) return;
+    await addBonusMomentum({ ownerActorId: tracker.ownerActorId, pool: tracker.pool, amount, trackerMessageId: message.id });
+  });
+}
+
+/**
+ * A completed, passed task card gets an "+ Add Bonus Momentum" key under it.
+ * The confirm handler stamps `bonusOwnerActorId` / `bonusPool` on the card's
+ * rollData (the same owner and pool its tracker uses); older cards have
+ * neither and get no key.
+ */
+function wireTaskCardAddBonus(message, html) {
+  const rd = message?.flags?.[MODULE]?.rollData;
+  if (!rd?.confirmed || !rd.confirmedPassed || !rd.bonusOwnerActorId) return;
+  if (html.querySelector(".sta2e-task-add-bonus")) return;
+  const owner = game.actors.get(rd.bonusOwnerActorId);
+  if (!game.user.isGM && !owner?.isOwner && !message.isAuthor) return;
+  const LC = getLC();
+  const word = poolWordFor(rd.bonusPool);
+  const host = html.querySelector(".message-content") ?? html;
+  const wrap = document.createElement("div");
+  wrap.style.cssText = "margin-top:4px;";
+  wrap.innerHTML = `<button type="button" class="sta2e-task-add-bonus"
+    style="width:100%;padding:4px 8px;background:rgba(255,204,102,0.08);
+      border:1px solid ${LC.tertiary ?? "#ffcc66"};border-radius:2px;cursor:pointer;
+      font-family:${LC.font ?? "inherit"};font-size:9px;font-weight:700;
+      color:${LC.tertiary ?? "#ffcc66"};letter-spacing:0.1em;text-transform:uppercase;">
+    + Add Bonus ${word}
+  </button>`;
+  // The roll banked everything (or generated nothing), so no overflow card
+  // was posted: offer to open one.
+  const trackerGone = !rd.trackerMessageId || !game.messages.get(rd.trackerMessageId);
+  if (trackerGone) {
+    wrap.style.cssText = "margin-top:4px;display:grid;grid-template-columns:1fr 1fr;gap:4px;";
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "sta2e-task-open-overflow";
+    open.textContent = "Open Overflow Card";
+    open.style.cssText = wrap.querySelector("button").style.cssText;
+    wrap.appendChild(open);
+    open.addEventListener("click", async ev => {
+      ev.preventDefault(); ev.stopPropagation();
+      await openOverflowTracker({
+        ownerActorId: rd.bonusOwnerActorId,
+        pool: rd.bonusPool ?? "momentum",
+        speakerTokenId: rd.tokenId ?? null,
+      });
+    });
+  }
+  host.appendChild(wrap);
+  wrap.querySelector("button").addEventListener("click", async ev => {
+    ev.preventDefault(); ev.stopPropagation();
+    const amount = await promptBonusAmount(word);
+    if (!amount) return;
+    const ok = await addBonusMomentum({
+      ownerActorId: rd.bonusOwnerActorId,
+      pool: rd.bonusPool ?? "momentum",
+      amount,
+      trackerMessageId: rd.trackerMessageId ?? null,
+      speakerTokenId: rd.tokenId ?? null,
+    });
+    if (ok) ui.notifications.info(`STA2e Toolkit: +${amount} bonus ${word} added to the overflow tracker.`);
+  });
+}
+
 export function registerMomentumTracker() {
   Hooks.on("renderChatMessageHTML", (message, html) => {
-    try { wireTrackerCard(message, html); }
+    try { wireTrackerCard(message, html); wireTrackerAddBonus(message, html); }
     catch (err) { console.error("STA2e Toolkit | wireTrackerCard error:", err); }
+    try { wireTaskCardAddBonus(message, html); }
+    catch (err) { console.error("STA2e Toolkit | task card bonus key error:", err); }
   });
 }

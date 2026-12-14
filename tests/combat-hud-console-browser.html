@@ -80,7 +80,13 @@ brandt.items.push(
   { id: "g2", type: "characterweapon2e", name: "Unarmed Strike", img: SYS + "weapons-core/unarmed-strike.webp", system: { range: "melee", qualities: { stun: true } }, flags: {} },
   { id: "g3", type: "characterweapon2e", name: "Pulse Grenade", img: SYS + "weapons-core/pulse-grenade.webp", system: { range: "ranged", qualities: {} }, flags: { "sta2e-toolkit": { grenadeCount: 0 } } },
 );
+brandt.items.push(
+  { id: "i1", type: "injury", name: "Disruptor Burn", system: { quantity: 2 } },
+  { id: "i2", type: "injury", name: "Cracked Ribs", system: { quantity: 1 } },
+);
 for (const w of brandt.items) w.getFlag = (s, k) => w.flags?.[s]?.[k];
+brandt.isOwner = true;
+brandt.update = async function (d) { log("actor update " + JSON.stringify(d)); };
 
 globalThis.game = {
   settings: { get: (m, k) => settings[`${m}.${k}`], set: async () => {} },
@@ -133,6 +139,15 @@ class FakeHUD {
   static async setCrewQuality(a, q) { log("setCrewQuality " + q); }
   static async rollBreachCheck() { log("rollBreachCheck"); }
   static async postReactorTask(a, t, k) { log("postReactorTask " + k); }
+  static getTractorBeamState() { return { targetTokenId: "x", targetName: "IKS Gr'oth", sourceName: "USS Hathaway" }; }
+  static getWeaponsArmed() { return true; }
+  static getModulatedShields() { return false; }
+  static getDeptStrainRange(a, d) { return d === "engineering" ? 2 : 0; }
+  static deptLabel(d) { return d[0].toUpperCase() + d.slice(1); }
+  static async clearDeptStrain(a, d) { log("clearDeptStrain " + d); }
+  static async setWeaponsArmed(a, v) { log("setWeaponsArmed " + v); }
+  static async setModulatedShields(a, v) { log("setModulatedShields " + v); }
+  static _getTargetProtection() { return 2; }
   static hasTargetingSolution() { return !!state.ts; }
   static getTargetingSolution() { return state.ts; }
   static hasCalibrateWeapons() { return true; }
@@ -142,6 +157,7 @@ class FakeHUD {
   static getNpcPersonalThreat() { return 0; }
   static _shipAreaSpreadModeInfo(w) { return { needsMode: !!(w.array || w.salvo) }; }
   constructor(token, cx) {
+    this["_groundToggle_ground-aim"] = true;
     this._token = token; this._pinned = false; this._pendingWeapon = null; this._cx = cx ? { tokenId: token.id, salvo: "area", stun: true, scroll: {}, ...cx } : null;
     this._el = document.createElement("div");
     // As CombatHUD#_build leaves it: the classic inline root style.
@@ -154,6 +170,14 @@ class FakeHUD {
   async _hudSetShipStatus(a, k) { log("_hudSetShipStatus " + k); }
   async _hudClearHullDecals() { log("_hudClearHullDecals"); return true; }
   _hudHasHullDecals() { return true; }
+  _hudConditionLabel(t, k) { return k === "scan-for-weakness" ? "Scan for Weakness (from IKS Gr'oth)" : k; }
+  async _hudReleaseTractor() { log("_hudReleaseTractor"); return true; }
+  async _hudRestoreShields() { log("_hudRestoreShields"); }
+  async _hudClearCondition(t, k) { log("_hudClearCondition " + k); }
+  async _hudToggleCover() { log("_hudToggleCover"); }
+  async _hudSetGroundCondition(t, k) { log("_hudSetGroundCondition " + k); }
+  async _hudGroundCondition(t, k) { log("_hudGroundCondition " + k); }
+  async _hudClearTreated(t, k) { log("_hudClearTreated " + k); }
   _buildHitMiss() { return panel("hit/miss"); }
   _buildShields() { return panel("shields"); }
   _buildSystemsStatus() { return panel("systems"); }
@@ -170,8 +194,13 @@ class FakeHUD {
   triggerRingWeapon(t, id) { log(`triggerRingWeapon ${id}`); }
   async triggerHudHitMiss(t, id, hit, o) { log(`triggerHudHitMiss ${id} ${hit ? "HIT" : "MISS"} ${JSON.stringify(o)}`); }
 }
-const mkToken = actor => ({ id: "t-" + actor.id, name: actor.name, actor,
-  document: { flags: {}, getFlag(s, k) { return this.flags[k]; }, async update(d) { log("token update " + JSON.stringify(d)); } } });
+const TOKEN_FLAGS = {
+  ship: { conditions: ["attack-pattern", "scan-for-weakness"], defenseMode: "evasive-action", coverActive: true },
+  pc: { conditions: ["dying"], guardActive: { guarderName: "Lt. Haas" }, treatedInjuries: ["i2"] },
+};
+const mkToken = actor => ({ id: "t-" + actor.id, name: actor.name, actor, control() { log("token control"); },
+  document: { flags: { ...(TOKEN_FLAGS[actor.id] ?? {}) }, getFlag(s, k) { return this.flags[k]; }, async unsetFlag(s, k) { log("unsetFlag " + k); }, async update(d) { log("token update " + JSON.stringify(d)); } } });
+game.sta2eToolkit.openTransporter = async () => log("openTransporter");
 
 const views = [
   ["Ship · stations", ship, { mode: "stations" }],
@@ -180,9 +209,11 @@ const views = [
   ["Ship · Fire", ship, { mode: "stations", st: "tactical", sub: "fire" }],
   ["Ship · Fire › Torpedoes", ship, { mode: "stations", st: "tactical", sub: "wpn:w3" }],
   ["Ship · Systems", ship, { mode: "systems" }],
+  ["Ship · Status", ship, { mode: "status" }],
   ["Ground · Actions", brandt, { mode: "actions" }],
   ["Ground · Attack", brandt, { mode: "actions", sub: "ground-attack" }],
   ["Ground · Phaser", brandt, { mode: "actions", sub: "wpn:g1" }],
+  ["Ground · Status", brandt, { mode: "status" }],
 ];
 function draw() {
   const row = document.getElementById("row");

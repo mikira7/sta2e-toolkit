@@ -241,7 +241,28 @@ export class ToolkitPoolTracker {
         this._applyCollapsed();
       });
 
+      // Bonus Momentum the dice roller doesn't add (a talent, a GM ruling) —
+      // goes onto an actor's Momentum Overflow card. Imported on click so this
+      // widget stays out of the tracker's import graph.
+      const bonus = document.createElement("button");
+      bonus.type = "button";
+      bonus.className = "sta2e-pool-tracker__bonus";
+      bonus.title = "Add bonus Momentum to a Momentum Overflow card (anything the dice roller doesn't add)";
+      bonus.textContent = "+ Bonus";
+      bonus.addEventListener("click", async (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        try {
+          const mod = await import("./momentum-tracker.js");
+          await mod.promptAddBonusMomentum();
+        } catch (err) {
+          logTrackerError("bonus momentum", err);
+          ui.notifications?.error("STA2e Toolkit: Could not add bonus Momentum — see console.");
+        }
+      });
+
       header.appendChild(title);
+      header.appendChild(bonus);
       header.appendChild(layoutToggle);
       header.appendChild(collapse);
 
