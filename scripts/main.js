@@ -49,7 +49,8 @@ import { registerConditionHooks } from "./token-conditions.js";
 import { buildPlayerRollCardHtml, openNpcRoller, openPlayerRoller } from "./npc-roller.js";
 import { applyAssistPendingRequest } from "./assist-pending.js";
 import {
-  onTurnChanged, onRoundChanged, reconcileActivations,
+  onTurnChanged, onRoundChanged, reconcileActivations, endBraceForImpactTurn,
+  initiativeEnabled as turnOrderEnabled,
   applyTurnOrderSpend, setActionUsed, getExtraActionDifficulty,
 } from "./combat/initiative-order.js";
 import { registerInitiativeTrackerUI } from "./combat/initiative-tracker-ui.js";
@@ -3165,6 +3166,14 @@ Hooks.on("updateCombat", async (combat, changes) => {
       else await reconcileActivations(combat);
     } catch (err) {
       console.warn("STA2e Toolkit | Turn-order update failed:", err);
+    }
+    // Brace for Impact ends with the turn it was served on. The round-robin
+    // order does that itself; without it, the turn that just ended is
+    // Foundry's previous combatant.
+    if (!turnOrderEnabled() && ("turn" in changes || "round" in changes)) {
+      const ended = combat.combatants.get(combat.previous?.combatantId);
+      if (ended) await endBraceForImpactTurn(combat, ended).catch(err =>
+        console.warn("STA2e Toolkit | Brace for Impact turn end failed:", err));
     }
   }
 

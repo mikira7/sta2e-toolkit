@@ -148,6 +148,8 @@ import {
   resolveTurnCombatant as _findTurnCombatant,
   initiativeEnabled as _turnOrderEnabled,
   markMajorWasAttack as _markMajorWasAttack,
+  getActingCombatant as _getActingCombatant,
+  braceMarker as _braceMarker,
 } from "./initiative-order.js";
 import { resolveActingOfficer, resolveActingOfficerIndex } from "./acting-officer.js";
 import { consoleHudApplies, renderConsoleHud } from "./combat-hud-console.js";
@@ -2086,6 +2088,7 @@ export class CombatHUD {
       return;
     }
     if (!assertWeaponUsable(weapon)) return;
+    if (!CombatHUD.assertMajorAllowed(token.actor, { stationId: weapon.type === "starshipweapon2e" ? "tactical" : null })) return;
 
     const restore = {
       token:          this._token,
@@ -2811,6 +2814,8 @@ export class CombatHUD {
           // A broken weapon cannot be used — this one gate also covers the LCARS
           // ring, which fires by clicking this button (triggerRingWeapon).
           if (!assertWeaponUsable(weapon)) return;
+          // An attack is a Major Action — Brace for Impact refuses it.
+          if (!CombatHUD.assertMajorAllowed(actor, { stationId: weapon.type === "starshipweapon2e" ? "tactical" : null })) return;
           // Fresh attack — the gates below may still cancel it, so nothing is
           // charged until one of the commit points calls _markWeaponMajor().
           this._beginWeaponAttack();
@@ -4149,12 +4154,13 @@ export class CombatHUD {
         cursor: ${game.user.isGM ? "pointer" : "default"};
         font-family: ${LC.font};
       `;
-      shakenBtn.textContent = "SHAKEN";
+      shakenBtn.textContent = CombatHUD.isBracePending(actor)
+        ? "SHAKEN — BRACE: LOSES NEXT MAJOR ACTION" : "SHAKEN";
       shakenBtn.title = game.user.isGM ? "Click to clear Shaken status" : "Ship is Shaken";
       if (game.user.isGM) {
         shakenBtn.addEventListener("click", async (e) => {
           e.stopPropagation();
-          await actor.update({ "system.shaken": false });
+          await actor.update({ "system.shaken": false, "flags.sta2e-toolkit.braceForImpact": false });
           this._refresh();
         });
       }
@@ -6517,6 +6523,9 @@ export class CombatHUD {
       const turningOff = action?.isToggle && this[`_groundToggle_${action.key}`] === true;
       // Pass the station so a ship action charges the officer manning it, plus the
       // acting character the ring supplied so a two-seat station lands on the right one.
+      // Brace for Impact: a Major Action is refused before anything is charged.
+      if (kind === "major" && !turningOff
+          && !CombatHUD.assertMajorAllowed(actor, { stationId: station?.id ?? null, actingActorId: action?.actingActorId ?? null })) return;
       if (kind && !turningOff) {
         await _markTurnAction(actor, kind, station?.id ?? null, action?.actingActorId ?? null);
       }
@@ -12536,6 +12545,40 @@ export class CombatHUD {
     return false;
   }
 
+  /**
+   * Brace for Impact (Shaken, Minor Damage table): the ship, or a character
+   * aboard, loses the Major Action of the next turn it takes. The ship flag
+   * `braceForImpact` marks it pending (set by the Minor Damage card, and for
+   * every NPC ship that becomes Shaken). While it is pending the HUD refuses
+   * the ship's Major Actions; initiative-order.js clears it, with Shaken, when
+   * the ship's or a crew member's next turn ends (`endBraceForImpactTurn`).
+   * Outside combat it lasts until Shaken is cleared.
+   */
+  static isBracePending(actor) {
+    if (!actor?.system?.shaken) return false;
+    if (actor.getFlag?.("sta2e-toolkit", "braceForImpact")) return true;
+    return CombatHUD.isNpcShip(actor);
+  }
+
+  /** Whether `actor` may not take a Major Action right now because of Brace for Impact. */
+  static braceBlocksMajor(actor, { stationId = null, actingActorId = null } = {}) {
+    if (!CombatHUD.isBracePending(actor)) return false;
+    // Brace chosen during the turn now being taken costs the NEXT turn, so the
+    // rest of this one is still free.
+    const mark   = actor.getFlag?.("sta2e-toolkit", "braceForImpact");
+    const combat = game.combat;
+    if (mark && typeof mark === "object" && mark.pending && combat?.started
+        && mark.round === combat.round && _getActingCombatant(combat)?.id === mark.pending) return false;
+    return true;
+  }
+
+  /** Warn and return false when a Major Action is refused by Brace for Impact. */
+  static assertMajorAllowed(actor, opts = {}) {
+    if (!CombatHUD.braceBlocksMajor(actor, opts)) return true;
+    ui.notifications.warn(`${actor.name}: Brace for Impact — no Major Action this turn.`);
+    return false;
+  }
+
   static isNpcShip(actor) {
     // Check the actor itself first (covers world actors and already-flagged synthetics)
     if (actor.getFlag("sta2e-toolkit", "isNpcShip")) return true;
@@ -15594,7 +15637,12 @@ export class CombatHUD {
     // ── Write shield value ────────────────────────────────────────────────────
     const updates = { "system.shields.value": newShields };
 
-    if (triggerShaken && !wasShaken) updates["system.shaken"] = true;
+    if (triggerShaken && !wasShaken) {
+      updates["system.shaken"] = true;
+      // An NPC ship always takes Brace for Impact; a PC ship has no Minor
+      // Damage result yet (the card sets it).
+      updates["flags.sta2e-toolkit.braceForImpact"] = isNpc ? _braceMarker() : false;
+    }
     // wasShaken is NEVER cleared by damage — the ship remains shaken until the
     // GM resolves it (via the HUD toggle or Minor Damage roll result).
     await actor.update(updates);
@@ -15716,7 +15764,7 @@ export class CombatHUD {
     const npcShakenHtml = (triggerShaken && isNpc) ? `
       <div style="margin-top:5px;padding:3px 6px;border-left:3px solid ${LC.yellow};
         font-size:10px;color:${LC.yellow};letter-spacing:0.06em;text-transform:uppercase;font-family:${LC.font};">
-        NPC — LOSES NEXT TURN AUTOMATICALLY
+        NPC — BRACE FOR IMPACT: LOSES ITS NEXT MAJOR ACTION
       </div>` : "";
 
     // ── Opposed task result panel ────────────────────────────────────────────
@@ -23420,32 +23468,41 @@ function _onRenderChatMessageHTML(message, html) {
         const tok   = canvas.tokens?.get(btn.dataset.tokenid);
         const actor = tok?.actor ?? game.actors.get(btn.dataset.actorid);
 
-        // Roll D20
-        const roll   = new Roll("1d20");
-        await roll.evaluate();
-        let rolled = roll.total;
-
-        // Find result from range table
-        let result = CombatHUD.SHAKEN_RESULTS.find(r => rolled >= r.range[0] && rolled <= r.range[1]);
-        let rerolled = false;
-        let firstRoll = rolled;
-
-        // Handle "Roll Again" — re-roll once, cap on double
-        if (result?.id === "roll_again") {
-          const roll2 = new Roll("1d20");
-          await roll2.evaluate();
-          rolled   = roll2.total;
-          rerolled = true;
-          result   = CombatHUD.SHAKEN_RESULTS.find(r => rolled >= r.range[0] && rolled <= r.range[1]);
+        // Roll D20. Two results roll again: Roll Again itself (a second Roll
+        // Again becomes Casualties, as before), and Losing Power! on a ship with
+        // no Reserve Power to lose — it cannot be chosen by hand either.
+        const lookup = (n) => CombatHUD.SHAKEN_RESULTS.find(r => n >= r.range[0] && n <= r.range[1]);
+        const noPower = !!actor && !CombatHUD.hasSpendableReservePower(actor);
+        let roll = null;
+        let result = null;
+        let rollAgains = 0;
+        const chain = [];   // "3 (Roll Again)", "9 (no Reserve Power)", "15"
+        for (let i = 0; i < 20; i++) {
+          const r = new Roll("1d20");
+          await r.evaluate();
+          roll ??= r;
+          result = lookup(r.total);
           if (result?.id === "roll_again") {
-            result = CombatHUD.SHAKEN_RESULTS.find(r => r.id === "casualties");
+            chain.push(`${r.total} (Roll Again)`);
+            if (++rollAgains >= 2) { result = CombatHUD.SHAKEN_RESULTS.find(x => x.id === "casualties"); break; }
+            continue;
           }
+          if (result?.id === "lose_power" && noPower) {
+            chain.push(`${r.total} (no Reserve Power)`);
+            result = null;
+            continue;
+          }
+          chain.push(String(r.total));
+          break;
         }
+        result ??= CombatHUD.SHAKEN_RESULTS.find(x => x.id === "casualties");
+        const rerolled = chain.length > 1;
+        const rolled   = chain[chain.length - 1].split(" ")[0];
 
         if (!result) return;
 
         btn.disabled      = true;
-        btn.textContent   = `🎲 Rolled ${rerolled ? firstRoll + "→" + rolled : rolled} — ${result.label}`;
+        btn.textContent   = `🎲 Rolled ${chain.map(c => c.split(" ")[0]).join("→")} — ${result.label}`;
         btn.style.opacity = "0.6";
 
         // Apply mechanical effects
@@ -23453,14 +23510,17 @@ function _onRenderChatMessageHTML(message, html) {
           // Ships without Reserve Power have none to lose — skip the drain and
           // the Regain Power difficulty bump that would otherwise follow it.
           if (result.id === "lose_power" && CombatHUD.shipUsesReservePower(actor)) {
-            if (CombatHUD.hasReservePower(actor)) await CombatHUD.clearReservePower(actor);
+            if (CombatHUD.hasSpendableReservePower(actor)) await CombatHUD.clearReservePower(actor);
             await CombatHUD.incrementRegainPowerUses(actor);
           }
           // Brace for Impact stays shaken — it limits the next major action,
           // so the GM clears it manually via the HUD shaken toggle.
           // All other results resolve the shaken condition immediately.
           if (result.id !== "brace") {
-            await actor.update({ "system.shaken": false });
+            await actor.update({ "system.shaken": false, "flags.sta2e-toolkit.braceForImpact": false });
+          } else {
+            // The next turn taken loses its Major Action; it clears when that turn ends.
+            await actor.update({ "flags.sta2e-toolkit.braceForImpact": _braceMarker() });
           }
         }
 
@@ -23484,7 +23544,7 @@ function _onRenderChatMessageHTML(message, html) {
             <div style="font-size:12px;font-weight:700;color:${LC.tertiary};
               margin-bottom:4px;font-family:${LC.font};">${actor?.name ?? "Ship"}</div>
             ${rerolled ? `<div style="font-size:9px;color:${LC.textDim};font-family:${LC.font};margin-bottom:3px;">
-              Rolled ${firstRoll} (Roll Again) → re-rolled ${rolled}</div>` : ""}
+              Rolled ${chain.join(" → ")}</div>` : ""}
             <div style="display:flex;align-items:baseline;gap:8px;margin-bottom:5px;">
               <span style="font-size:30px;font-weight:700;color:${LC.yellow};
                 font-family:${LC.font};">${rolled}</span>
@@ -23516,11 +23576,29 @@ function _onRenderChatMessageHTML(message, html) {
 
     // Manual shaken result chooser buttons
     html.querySelectorAll(".sta2e-shaken-choose").forEach(btn => {
+      // Losing Power! takes the ship's Reserve Power, so it cannot be chosen
+      // while there is none. Checked when the card is drawn and again on click,
+      // since the ship may gain or spend it after the card was posted.
+      if (btn.dataset.resultid === "lose_power") {
+        const tok   = canvas.tokens?.get(btn.dataset.tokenid);
+        const actor = tok?.actor ?? game.actors.get(btn.dataset.actorid);
+        if (actor && !CombatHUD.hasSpendableReservePower(actor)) {
+          btn.disabled = true;
+          btn.style.opacity = "0.35";
+          btn.style.cursor  = "not-allowed";
+          btn.title = "Losing Power! — the ship has no Reserve Power to lose.";
+        }
+      }
       btn.addEventListener("click", async () => {
         const tok    = canvas.tokens?.get(btn.dataset.tokenid);
         const actor  = tok?.actor ?? game.actors.get(btn.dataset.actorid);
         const result = CombatHUD.SHAKEN_RESULTS.find(r => r.id === btn.dataset.resultid);
         if (!result) return;
+        if (result.id === "lose_power" && actor && !CombatHUD.hasSpendableReservePower(actor)) {
+          ui.notifications.warn(`${actor.name} has no Reserve Power — Losing Power! cannot be chosen.`);
+          btn.disabled = true; btn.style.opacity = "0.35"; btn.style.cursor = "not-allowed";
+          return;
+        }
 
         // Disable all shaken buttons in this card
         html.querySelectorAll(".sta2e-shaken-roll, .sta2e-shaken-choose").forEach(b => {
@@ -23532,11 +23610,14 @@ function _onRenderChatMessageHTML(message, html) {
           // Ships without Reserve Power have none to lose — skip the drain and
           // the Regain Power difficulty bump that would otherwise follow it.
           if (result.id === "lose_power" && CombatHUD.shipUsesReservePower(actor)) {
-            if (CombatHUD.hasReservePower(actor)) await CombatHUD.clearReservePower(actor);
+            if (CombatHUD.hasSpendableReservePower(actor)) await CombatHUD.clearReservePower(actor);
             await CombatHUD.incrementRegainPowerUses(actor);
           }
           if (result.id !== "brace") {
-            await actor.update({ "system.shaken": false });
+            await actor.update({ "system.shaken": false, "flags.sta2e-toolkit.braceForImpact": false });
+          } else {
+            // The next turn taken loses its Major Action; it clears when that turn ends.
+            await actor.update({ "flags.sta2e-toolkit.braceForImpact": _braceMarker() });
           }
         }
 
@@ -23565,8 +23646,8 @@ function _onRenderChatMessageHTML(message, html) {
             <div style="margin-top:5px;padding:4px 6px;background:rgba(255,204,102,0.08);
               border-left:2px solid ${LC.yellow};border-radius:2px;
               font-size:10px;color:${LC.yellow};font-family:${LC.font};">
-              ⚠ Shaken status remains — clear manually in the HUD when the
-              restricted turn has passed.
+              ⚠ The next turn this ship (or a character aboard) takes has no Major Action.
+              Shaken clears when that turn ends (outside combat, clear it in the HUD).
             </div>` : ""}
             ${result.id === "lose_power" ? `
             <div style="margin-top:5px;padding:4px 6px;background:rgba(255,153,0,0.08);

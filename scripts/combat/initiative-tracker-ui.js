@@ -24,7 +24,7 @@ import {
   getTurnActions, paymentOptionsFor, spendCost, spendDiscountInfo,
   requestTurnOrderSpend, requestSetActionUsed, setCombatSide,
   projectedOrder, nextProjectedCombatant, advanceToNextInOrder,
-  isStandingBy, setActivations, getActingCombatant,
+  isStandingBy, setActivations, getActingCombatant, shakenShipFor,
 } from "./initiative-order.js";
 
 const MODULE = "sta2e-toolkit";
@@ -225,6 +225,32 @@ function _costLabel(kind, target) {
 // Injection
 // ─────────────────────────────────────────────────────────────────────────────
 
+/**
+ * Mark the rows whose turn is affected by a Shaken ship: the ship's own row,
+ * and every officer aboard it. While Brace for Impact is pending the marker
+ * says so — the next of those turns has no Major Action, and Shaken clears
+ * when it ends.
+ */
+function _stampShaken(ol, combat) {
+  for (const row of ol.querySelectorAll("li.combatant[data-combatant-id]")) {
+    row.querySelector(".sta2e-init__shaken")?.remove();
+    const combatant = combat.combatants.get(row.dataset.combatantId);
+    const info = combatant ? shakenShipFor(combat, combatant) : null;
+    if (!info) continue;
+
+    const badge = document.createElement("span");
+    badge.className = `sta2e-init__shaken${info.brace ? " is-brace" : ""}`;
+    badge.textContent = info.brace ? "SHAKEN · BRACE" : "SHAKEN";
+    const where = info.own ? "This ship is Shaken" : `${info.ship.name} is Shaken`;
+    badge.title = info.brace
+      ? `${where} — Brace for Impact: the next turn taken by the ship or its crew has no Major Action. Shaken clears when that turn ends.`
+      : `${where}.`;
+
+    const nameEl = row.querySelector(".token-name .name") ?? row.querySelector(".token-name");
+    if (nameEl) nameEl.appendChild(badge);
+  }
+}
+
 function _rootOf(element) {
   if (element instanceof HTMLElement) return element;
   return element?.[0] instanceof HTMLElement ? element[0] : null;
@@ -256,9 +282,11 @@ function _inject(app, element) {
   root.querySelector("#sta2e-init-header")?.remove();
   root.querySelector("#sta2e-init-footer")?.remove();
 
-  if (!initiativeEnabled()) return;
-
   const combat = app?.viewed ?? game.combat;
+  // Shaken markers show with or without the round-robin order.
+  if (combat?.started) _stampShaken(ol, combat);
+
+  if (!initiativeEnabled()) return;
   if (!combat?.started) return;
 
   // Theme tokens for the whole injected surface, resolved at render time.
@@ -617,4 +645,15 @@ export function registerInitiativeTrackerUI() {
   Hooks.on("renderCombatTracker2d20V2", handler);
 
   Hooks.on("getCombatTrackerEntryContext", _addSideContextOptions);
+
+  // A ship's Shaken / Brace for Impact lives on the actor (an unlinked ship's on
+  // its token), which never re-renders the tracker by itself.
+  const shakenChanged = (changes) =>
+    foundry.utils.hasProperty(changes, "system.shaken")
+    || foundry.utils.hasProperty(changes, `flags.${MODULE}.braceForImpact`)
+    || foundry.utils.hasProperty(changes, "delta.system.shaken")
+    || foundry.utils.hasProperty(changes, `delta.flags.${MODULE}.braceForImpact`);
+  const rerender = () => { if (game.combat?.started) { try { ui.combat?.render(); } catch {} } };
+  Hooks.on("updateActor", (_a, changes) => { if (shakenChanged(changes)) rerender(); });
+  Hooks.on("updateToken", (_t, changes) => { if (shakenChanged(changes)) rerender(); });
 }

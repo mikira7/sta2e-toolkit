@@ -249,6 +249,28 @@
   color: var(--init-yellow, #fc3);
 }
 
+/* A turn touched by a Shaken ship — the ship's row and its officers'. */
+.sta2e-init__shaken {
+  display: inline-block;
+  margin-left: 4px;
+  vertical-align: middle;
+  padding: 0 3px;
+  border: 1px solid var(--init-yellow, #fc3);
+  border-radius: 2px;
+  font-family: var(--init-font, sans-serif);
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--init-yellow, #fc3);
+  white-space: nowrap;
+}
+
+/* Brace for Impact pending: the next of these turns has no Major Action. */
+.sta2e-init__shaken.is-brace {
+  border-color: var(--init-red, #e44);
+  color: var(--init-red, #e44);
+}
+
 /* ── Buy buttons (active row) and footer ─────────────────────────────────── */
 
 .sta2e-init__buys {

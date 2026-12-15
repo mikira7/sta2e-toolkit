@@ -517,6 +517,116 @@ export async function onTurnChanged(combat, combatant) {
 }
 
 /**
+ * Brace for Impact (Shaken, Minor Damage table): the ship, or a character
+ * aboard, may not take a Major Action on the next turn it takes.
+ *
+ * The ship's flag `braceForImpact` holds the marker from `braceMarker` while
+ * it is pending (an NPC ship that is Shaken always is). The Combat HUD refuses
+ * Major Actions while it is pending. It is cleared — with Shaken — when a turn
+ * of the ship or of an officer on its crew manifest ENDS, however it ends:
+ * Next Turn (`commitPendingTurn`), the tracker's ✓ (`reconcileActivations`),
+ * or Foundry's own turn change when the round-robin order is off (main.js).
+ * The turn that was already running when Brace was chosen does not count.
+ */
+export function braceMarker(combat = game.combat) {
+  if (!combat?.started) return { round: null, pending: null };
+  return { round: combat.round, pending: getState(combat)?.pending ?? null };
+}
+
+/**
+ * The Shaken ship this combatant's turn belongs to, for the tracker's marker:
+ * the combatant itself when it is a Shaken ship, otherwise a Shaken ship in
+ * this combat with the combatant on its crew manifest. `brace` is true while
+ * Brace for Impact is pending (an NPC ship that is Shaken always is).
+ *
+ * @returns {{ship: Actor, brace: boolean, own: boolean}|null}
+ */
+export function shakenShipFor(combat, combatant) {
+  const HUD = _hud();
+  const own = combatant?.actor;
+  if (!combat || !own) return null;
+  const braceOf = (a) => !!a.getFlag?.(MODULE, "braceForImpact") || !!HUD?.isNpcShip?.(a);
+  const ownIsShip = HUD
+    ? HUD.getGroundCombatProfile(own, combatant.token ?? null).isShip
+    : (own.type === "starship" || own.type === "spacecraft2e");
+  if (ownIsShip) return own.system?.shaken ? { ship: own, brace: braceOf(own), own: true } : null;
+  for (const c of combat.combatants) {
+    const a = c.actor;
+    if (!a || a === own || !a.system?.shaken) continue;
+    let manifest;
+    try { manifest = getCrewManifest(a); } catch { continue; }
+    if (STATION_SLOTS.some(slot => (manifest?.[slot.id] ?? []).includes(combatant.actorId))) {
+      return { ship: a, brace: braceOf(a), own: false };
+    }
+  }
+  return null;
+}
+
+/** The Braced ship this combatant's turn is served for, or null. */
+function _bracedShipFor(combat, combatant) {
+  const HUD = _hud();
+  const pending = (a) => !!a?.system?.shaken && (!!a.getFlag?.(MODULE, "braceForImpact")
+    || !!HUD?.isNpcShip?.(a));
+  const own = combatant?.actor;
+  if (!own) return null;
+  const ownIsShip = HUD
+    ? HUD.getGroundCombatProfile(own, combatant.token ?? null).isShip
+    : (own.type === "starship" || own.type === "spacecraft2e");
+  if (ownIsShip) return pending(own) ? own : null;
+  for (const c of combat.combatants) {
+    const a = c.actor;
+    if (!a || a === own || !pending(a)) continue;
+    let manifest;
+    try { manifest = getCrewManifest(a); } catch { continue; }
+    if (STATION_SLOTS.some(slot => (manifest?.[slot.id] ?? []).includes(combatant.actorId))) return a;
+  }
+  return null;
+}
+
+/** Clear Brace for Impact when `combatant`'s turn ends, if that turn served it. */
+export async function endBraceForImpactTurn(combat, combatant) {
+  if (!combat || !combatant) return;
+  const ship = _bracedShipFor(combat, combatant);
+  if (!ship) return;
+  // Brace chosen during this very turn — it costs the next one.
+  const mark = ship.getFlag?.(MODULE, "braceForImpact");
+  if (mark && typeof mark === "object" && mark.pending === combatant.id
+      && mark.round === combat.round) return;
+
+  try {
+    await ship.update({ "system.shaken": false, [`flags.${MODULE}.braceForImpact`]: false });
+  } catch (e) {
+    console.warn("STA2e Toolkit | Could not clear Brace for Impact:", e);
+    return;
+  }
+
+  const LC = getLcTokens();
+  const own = combatant.actor;
+  const who = combatant.name ?? ship.name;
+  const body = `
+      <div style="font-size:12px;font-weight:700;color:${LC.tertiary};margin-bottom:4px;">${who}</div>
+      <div style="font-size:11px;line-height:1.4;color:${LC.text};">
+        Brace for Impact served — that turn had no Major Action${ship !== own ? ` (aboard ${ship.name})` : ""}.
+        ${ship.name} is no longer Shaken and acts normally again.
+      </div>`;
+  const content = lcarsChatCard({
+    title: "Brace for Impact",
+    accent: LC.yellow,
+    body,
+    legacy: () => `
+    <div style="font-family:${LC.font};background:${LC.bg};border-left:4px solid ${LC.yellow};
+                border-radius:2px;padding:8px 10px;color:${LC.text};">
+      <div style="font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;
+                  color:${LC.yellow};margin-bottom:6px;">Brace for Impact</div>${body}
+    </div>`,
+  });
+  try { await ChatMessage.create({ content, speaker: { alias: "Turn Order" } }); }
+  catch (e) { console.warn("STA2e Toolkit | Could not post Brace for Impact card:", e); }
+  try { ui.combat?.render(); } catch {}
+  try { game.sta2eToolkit?.combatHud?._refresh?.(); } catch {}
+}
+
+/**
  * Spend the selected combatant's turn and clear the selection.
  *
  * @returns {Promise<boolean>} whether anything was committed
@@ -539,6 +649,7 @@ export async function commitPendingTurn(combat = game.combat) {
   next.round   = combat.round;
 
   await _writeState(combat, next);
+  await endBraceForImpactTurn(combat, combatant);
   return true;
 }
 
@@ -588,6 +699,7 @@ export async function reconcileActivations(combat) {
   let state    = getState(combat);
   let lastAdded = null;
   let wanted    = expectedSide(combat);
+  const ended   = [];
 
   for (const c of combat.combatants) {
     const remaining = combat.actionsRemainingThisRound?.[c.id];
@@ -610,6 +722,7 @@ export async function reconcileActivations(combat) {
       // The ✓ button closes out the turn we had selected.
       if (state.pending === c.id) state.pending = null;
       lastAdded = c;
+      ended.push(c);
     }
   }
 
@@ -617,6 +730,7 @@ export async function reconcileActivations(combat) {
 
   state.round = combat.round;
   await _writeState(combat, state);
+  for (const c of ended) await endBraceForImpactTurn(combat, c);
   try { ui.combat?.render(); } catch {}
   return true;
 }

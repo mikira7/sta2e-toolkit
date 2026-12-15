@@ -521,7 +521,7 @@ async function systemsAction(hud, actor, d) {
   switch (d.cxSys) {
     case "shield":    await actor.update({ "system.shields.value": Number(d.v) }); break;
     case "reserve":   await (actor.system?.reservepower ? C.clearReservePower(actor) : C.grantReservePower(actor)); break;
-    case "shaken":    await actor.update({ "system.shaken": !actor.system?.shaken }); break;
+    case "shaken":    await actor.update({ "system.shaken": !actor.system?.shaken, "flags.sta2e-toolkit.braceForImpact": false }); break;
     case "addbreach": await hud._hudAddBreach(actor, key); break;
     case "rmbreach":  if (!(await hud._hudRemoveBreach(actor, key))) return; break;
     case "unreroute": await C.setReroutedPower(actor, key, false); break;
