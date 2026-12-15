@@ -7,6 +7,7 @@ import { assignOfficer, COMMAND_SEATS, getCrewManifest, readOfficerStats, setCre
 import { openNpcRoller } from "./npc-roller.js";
 import { BRIDGE_STATIONS, CombatHUD, GROUND_ACTIONS, hasFastTargetingSystems, openWeaponAttackForOfficer, STATION_SVG } from "./combat-hud.js";
 import { getActiveLcThemeKey, getLcCssVars, getLcTokens } from "./lcars-theme.js";
+import { hudIcon, taskIconId } from "./combat/combat-hud-icons.js";
 import { isGearDamaged, gearDamageWords, grenadeCount } from "./gear-damage.js";
 
 const MODULE = "sta2e-toolkit";
@@ -25,54 +26,9 @@ const EXCLUDED_CENTER_TYPES = new Set([
 ]);
 const SHIP_TYPES = new Set(["starship", "smallcraft", "spacecraft2e"]);
 const COMBAT_CATEGORY_META = {
-  weapons: { title: "Weapons", icon: "fas fa-crosshairs" },
-  minor:   { title: "Minor Actions", icon: "fas fa-stopwatch" },
-  major:   { title: "Major Actions", icon: "fas fa-bolt" },
-};
-const COMBAT_ACTION_ICONS = {
-  "ground-aim": "fas fa-bullseye",
-  "ground-prepare": "fas fa-hourglass-half",
-  "ground-prone": "fas fa-person-falling",
-  "ground-interact": "fas fa-hand-pointer",
-  "ground-first-aid": "fas fa-kit-medical",
-  "ground-create-advantage": "fas fa-lightbulb",
-  "ground-direct": "fas fa-bullhorn",
-  "ground-guard": "fas fa-shield-halved",
-  "ground-sprint": "fas fa-person-running",
-  "assist-command": "fas fa-handshake",
-  "create-trait": "fas fa-plus-circle",
-  "direct": "fas fa-bullhorn",
-  "rally": "fas fa-flag",
-  "task-roll": "fas fa-dice-d20",
-  "impulse": "fas fa-forward",
-  "thrusters": "fas fa-arrows-alt",
-  "prepare-warp": "fas fa-hourglass-half",
-  "attack-pattern": "fas fa-route",
-  "evasive-action": "fas fa-arrows-turn-to-dots",
-  "maneuver": "fas fa-compass",
-  "ram": "fas fa-explosion",
-  "warp": "fas fa-forward-fast",
-  "assist": "fas fa-hands-helping",
-  "calibrate-weapons": "fas fa-screwdriver-wrench",
-  "targeting-solution": "fas fa-bullseye",
-  "prepare": "fas fa-shield-halved",
-  "defensive-fire": "fas fa-shield",
-  "transport": "fas fa-atom",
-  "regain-power": "fas fa-battery-half",
-  "regen-shields": "fas fa-shield-alt",
-  "reroute-power": "fas fa-random",
-  "modulate-shields": "fas fa-shield-alt",
-  "tractor-beam": "fas fa-link",
-  "calibrate-sensors": "fas fa-sliders-h",
-  "launch-probe": "fas fa-satellite",
-  "scan-for-weakness": "fas fa-magnifying-glass",
-  "sensor-sweep": "fas fa-satellite-dish",
-  "reveal": "fas fa-eye",
-  "damage-control": "fas fa-screwdriver-wrench",
-  "first-aid": "fas fa-kit-medical",
-  "override": "fas fa-keyboard",
-  "pass": "fas fa-forward",
-  "ready": "fas fa-bolt",
+  weapons: { title: "Weapons", icon: "fire" },
+  minor:   { title: "Minor Actions", icon: "minor" },
+  major:   { title: "Major Actions", icon: "major" },
 };
 
 function escapeHtml(value) {
@@ -207,10 +163,23 @@ function combatantToken(combatant) {
     ?? null;
 }
 
-function combatActionIcon(entry) {
-  if (entry?.kind === "weapon") return "fas fa-crosshairs";
-  return COMBAT_ACTION_ICONS[entry?.action?.key] ?? "fas fa-dice-d20";
+/** The console icon for a weapon: a torpedo, a melee strike, or a beam. */
+function weaponIconId(weapon) {
+  const name = String(weapon?.name ?? "").toLowerCase();
+  if (weapon?.type === "starshipweapon2e") return /torpedo|torp\b|missile|mine|projectile|warhead/.test(name) ? "torpedo" : "phaser";
+  return weapon?.system?.range === "melee" ? "attack" : "phaser";
 }
+
+function combatActionIcon(entry) {
+  if (entry?.kind === "weapon") return weaponIconId(entry.weapon);
+  return taskIconId(entry?.action?.key);
+}
+
+/** One icon per system, for the Targeting Solution's system keys. */
+const SYSTEM_ICON = {
+  communications: "comms", computers: "systems", engines: "impulse",
+  sensors: "sweep", structure: "hull", weapons: "weapons",
+};
 
 function stationDepartmentColor(stationId) {
   const { key, tokens } = ringThemeContext();
@@ -289,6 +258,22 @@ function lcarsPackedArcAngles(count, index, baseSpan, {
   return { start, end: start + spans[index] };
 }
 
+/** Centre of the player ring's category band (Weapons, Minor, Major at 276–410°). */
+const PLAYER_BRANCH_CENTER = 343;
+
+/**
+ * Even keys centred on `center`, each `span` degrees wide, shrinking together
+ * once the row would pass `maxArc`. The player branches used to share one fixed
+ * 186° arc out, so two weapons became two 90° arcs hanging off both ends of the
+ * category band, while a long list crowded into the same space.
+ */
+function centredArcAngles(count, index, { span = 24, gap = 2.5, center = PLAYER_BRANCH_CENTER, maxArc = 186 } = {}) {
+  const gaps = Math.max(0, count - 1) * gap;
+  const each = Math.min(span, (maxArc - gaps) / Math.max(1, count));
+  const start = center - (((count * each) + gaps) / 2) + (index * (each + gap));
+  return { start, end: start + each };
+}
+
 function lcarsBranchLayout(items, { fillerEvery = 0 } = {}) {
   const layout = [{ filler: true }];
   items.forEach((item, index) => {
@@ -336,18 +321,20 @@ function uniqueGapAngles(angles, tolerance = 0.75) {
     .filter((angle, index, sorted) => index === 0 || Math.abs(angle - sorted[index - 1]) > tolerance);
 }
 
-function npcInheritedGapSegments(gapAngles, targetSegments, { outer, inner, width = 2.5 } = {}) {
-  const starts = targetSegments.map(segment => segment.start).filter(Number.isFinite);
-  const ends = targetSegments.map(segment => segment.end).filter(Number.isFinite);
-  if (!starts.length || !ends.length) return [];
-  const min = Math.min(...starts);
-  const max = Math.max(...ends);
-  const protectedLabelAngles = targetSegments
-    .filter(segment => !segment.hideLabel)
-    .map(segment => (segment.start + segment.end) / 2);
+/**
+ * Carry the seams of an inner band out through the band beyond it. A seam may
+ * only cut a decorative filler, and only where both pieces it leaves stay at
+ * least `minPiece` wide: cutting a key split one button into two, and a cut
+ * landing beside an edge left a sliver or widened the gap it fell next to.
+ */
+function npcInheritedGapSegments(gapAngles, targetSegments, { outer, inner, width = 2.5, minPiece = 6 } = {}) {
+  const fillers = targetSegments.filter(segment => segment.decorative
+    && Number.isFinite(segment.start) && Number.isFinite(segment.end));
+  const half = width / 2;
+  const fits = angle => fillers.some(segment =>
+    angle - half - segment.start >= minPiece && segment.end - (angle + half) >= minPiece);
   return uniqueGapAngles(gapAngles)
-    .filter(angle => angle > min + (width / 2) && angle < max - (width / 2))
-    .filter(angle => protectedLabelAngles.every(labelAngle => Math.abs(angle - labelAngle) >= 5))
+    .filter(fits)
     .map(angle => ({
       action: null,
       cls: "npc-gap",
@@ -940,13 +927,13 @@ export class LcarsActionRing {
             {
               action: "combat-targeting-reroll",
               cls: targeting.benefit === "reroll" ? "combat-targeting-active" : "combat-targeting",
-              icon: "fas fa-rotate-left",
+              icon: "roll",
               title: "Targeting Solution: reroll one d20 on the next attack",
             },
             {
               action: "combat-targeting-systems",
               cls: targeting.benefit === "system" ? "combat-targeting-active" : "combat-targeting",
-              icon: "fas fa-microchip",
+              icon: "systems",
               title: "Targeting Solution: pick the system hit by the next attack",
             },
           ];
@@ -954,7 +941,7 @@ export class LcarsActionRing {
             choices.push({
               action: "combat-targeting-both",
               cls: targeting.benefit === "both" ? "combat-targeting-active" : "combat-targeting",
-              icon: "fas fa-layer-group",
+              icon: "targeting",
               title: "Fast Targeting Systems: reroll one d20 and pick the system hit",
             });
           }
@@ -967,7 +954,7 @@ export class LcarsActionRing {
           action: "combat-targeting-system",
           system,
           cls: targeting.system === system ? "combat-targeting-active" : "combat-targeting",
-          icon: "fas fa-microchip",
+          icon: SYSTEM_ICON[system] ?? "systems",
           title: benefit === "both"
             ? `Fast Targeting Systems: target ${CombatHUD.systemLabel(system)} and reroll one d20`
             : `Targeting Solution: target ${CombatHUD.systemLabel(system)}`,
@@ -981,13 +968,13 @@ export class LcarsActionRing {
           {
             action: "combat-sensor-reroll",
             cls: "combat-sensor",
-            icon: "fas fa-rotate-left",
+            icon: "roll",
             title: "Calibrate Sensors: reroll one d20 on the next Sensor Operations task",
           },
           {
             action: "combat-sensor-ignore-trait",
             cls: "combat-sensor",
-            icon: "fas fa-ban",
+            icon: "trait",
             title: "Calibrate Sensors: ignore one trait affecting the next Sensor Operations task",
           },
         ]));
@@ -1052,10 +1039,9 @@ export class LcarsActionRing {
         {
           action: "combat-targeting-reroll",
           cls: targeting.benefit === "reroll" ? "combat-targeting-active" : "combat-targeting",
-          icon: "fas fa-rotate-left",
+          icon: "roll",
           title: "Targeting Solution: reroll one d20 on the next attack",
-          start: 256,
-          end: 340,
+          ...centredArcAngles(2, 0, { span: 42 }),
           outer: 182,
           inner: 152,
           labelRadius: 167,
@@ -1063,10 +1049,9 @@ export class LcarsActionRing {
         {
           action: "combat-targeting-systems",
           cls: ["system", "both"].includes(targeting.benefit) ? "combat-targeting-active" : "combat-targeting",
-          icon: "fas fa-microchip",
+          icon: "systems",
           title: "Targeting Solution: choose the system hit by the next attack",
-          start: 344,
-          end: 428,
+          ...centredArcAngles(2, 1, { span: 42 }),
           outer: 182,
           inner: 152,
           labelRadius: 167,
@@ -1075,17 +1060,13 @@ export class LcarsActionRing {
       if (this._combatBranch.level === "targeting-choice") return [...categorySegments, ...choiceSegments];
 
       const systems = ["communications", "computers", "engines", "sensors", "structure", "weapons"];
-      const start = 256;
-      const arc = 172;
-      const slot = arc / systems.length;
       const systemSegments = systems.map((system, index) => ({
         action: "combat-targeting-system",
         system,
         cls: targeting.system === system ? "combat-targeting-active" : "combat-targeting",
-        icon: "fas fa-microchip",
+        icon: SYSTEM_ICON[system] ?? "systems",
         title: `Targeting Solution: target ${CombatHUD.systemLabel(system)}`,
-        start: start + (index * slot) + 2,
-        end: start + ((index + 1) * slot) - 2,
+        ...centredArcAngles(systems.length, index, { span: 26 }),
         outer: 182,
         inner: 152,
         labelRadius: 167,
@@ -1099,10 +1080,9 @@ export class LcarsActionRing {
         {
           action: "combat-sensor-reroll",
           cls: "combat-sensor",
-          icon: "fas fa-rotate-left",
+          icon: "roll",
           title: "Calibrate Sensors: reroll one d20 on the next Sensor Operations task",
-          start: 256,
-          end: 340,
+          ...centredArcAngles(2, 0, { span: 42 }),
           outer: 182,
           inner: 152,
           labelRadius: 167,
@@ -1110,10 +1090,9 @@ export class LcarsActionRing {
         {
           action: "combat-sensor-ignore-trait",
           cls: "combat-sensor",
-          icon: "fas fa-ban",
+          icon: "trait",
           title: "Calibrate Sensors: ignore one trait affecting the next Sensor Operations task",
-          start: 344,
-          end: 428,
+          ...centredArcAngles(2, 1, { span: 42 }),
           outer: 182,
           inner: 152,
           labelRadius: 167,
@@ -1125,9 +1104,6 @@ export class LcarsActionRing {
     const entries = category?.entries ?? [];
     this._combatBranchEntries = entries;
     if (!entries.length) return categorySegments;
-    const start = 256;
-    const arc = 186;
-    const slot = arc / entries.length;
     const actionSegments = entries.map((entry, index) => ({
       action: entry.action?.isInfo ? null : "combat-entry",
       entryIndex: index,
@@ -1135,8 +1111,7 @@ export class LcarsActionRing {
       icon: combatActionIcon(entry),
       title: entry.title ?? `${entry.station ? `${entry.station.label}: ` : ""}${entry.action?.label ?? "Combat action"}${entry.action?.tooltip ? ` — ${entry.action.tooltip}` : ""}`,
       disabled: !!entry.action?.isInfo,
-      start: start + (index * slot) + 2,
-      end: start + ((index + 1) * slot) - 2,
+      ...centredArcAngles(entries.length, index),
       outer: 182,
       inner: 152,
       labelRadius: 167,
@@ -1203,11 +1178,11 @@ export class LcarsActionRing {
     }
     const segments = npcShipToken
       ? [
-          { action: "pick-character", cls: "character", icon: "fas fa-user-astronaut", title: "Change active character", start: 276, end: 318 },
+          { action: "pick-character", cls: "character", icon: "crew", title: "Change active character", start: 276, end: 318 },
           {
             action: combatContext.valid ? "combat-tasks" : null,
             cls: combatContext.valid ? "combat" : "combat-disabled",
-            icon: "fas fa-crosshairs",
+            icon: "weapons",
             title: combatContext.valid ? "NPC ship combat stations" : combatContext.reason,
             disabled: !combatContext.valid,
             start: 8,
@@ -1215,10 +1190,10 @@ export class LcarsActionRing {
           },
         ]
       : [
-          { action: "pick-character", cls: "character", icon: "fas fa-user-astronaut", title: "Change active character", start: 276, end: 318 },
-          { action: "task-roll", cls: "roll", icon: "fas fa-dice-d20", title: "Open task roller", start: 322, end: 364 },
-          { action: "pick-ship", cls: "ship", icon: "fas fa-rocket", title: "Select current ship", start: 54, end: 96 },
-          { action: "assign-station", cls: "station", icon: "fas fa-chair", title: "Assign station", start: 100, end: 142 },
+          { action: "pick-character", cls: "character", icon: "crew", title: "Change active character", start: 276, end: 318 },
+          { action: "task-roll", cls: "roll", icon: "roll", title: "Open task roller", start: 322, end: 364 },
+          { action: "pick-ship", cls: "ship", icon: "ship", title: "Select current ship", start: 54, end: 96 },
+          { action: "assign-station", cls: "station", icon: "station", title: "Assign station", start: 100, end: 142 },
         ];
     const blankSegments = npcShipToken
       ? [
@@ -1230,7 +1205,7 @@ export class LcarsActionRing {
       segments.push({
         action: combatContext.valid ? "combat-tasks" : null,
         cls: combatContext.valid ? "combat" : "combat-disabled",
-        icon: "fas fa-crosshairs",
+        icon: "weapons",
         title: combatContext.valid ? "Combat tasks" : combatContext.reason,
         disabled: !combatContext.valid,
         start: 8,
@@ -1240,7 +1215,7 @@ export class LcarsActionRing {
       segments.push({
         action: "create-trait",
         cls: "trait",
-        icon: "fas fa-plus-circle",
+        icon: "trait",
         title: "Create trait",
         start: 8,
         end: 50,
@@ -1286,7 +1261,7 @@ export class LcarsActionRing {
                style="left:${pos.x.toFixed(1)}px;top:${pos.y.toFixed(1)}px;">
             ${segment.svgSrc
               ? `<span class="sta2e-lcars-ring__station-icon" aria-hidden="true" style="-webkit-mask-image:url(${escapeHtml(segment.svgSrc)});mask-image:url(${escapeHtml(segment.svgSrc)});"></span>`
-              : `<i class="${segment.icon ?? "fas fa-circle"}"></i>`}
+              : hudIcon(segment.icon, "sta2e-lcars-ring__icon")}
           </div>
         `;
         }).join("")}

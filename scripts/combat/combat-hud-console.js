@@ -35,7 +35,7 @@ import { bracketTop, bracketBottom } from "../task-card-tng.js";
 import { COMBAT_CONDITIONS, hasCondition, getDefenseMode, getConditions } from "../token-conditions.js";
 import { isGearDamaged, gearDamageWords, grenadeCount } from "../gear-damage.js";
 import { readPool } from "../pool-service.js";
-import { hudIcon } from "./combat-hud-icons.js";
+import { hudIcon, taskIconId } from "./combat-hud-icons.js";
 
 const MODULE = "sta2e-toolkit";
 
@@ -69,28 +69,6 @@ export function consoleHudApplies() {
   } catch { /* setting not registered yet */ }
   return isBracketTheme(getCampaignLcThemeKey());
 }
-
-// ── Task icons ───────────────────────────────────────────────────────────────
-
-const TASK_ICON = {
-  "assist": "assist", "assist-command": "assist", "direct": "direct", "rally": "rally",
-  "create-trait": "trait", "task-roll": "roll",
-  "impulse": "impulse", "thrusters": "thrusters", "prepare-warp": "prepwarp", "warp": "warp",
-  "attack-pattern": "pattern", "evasive-action": "evasive", "maneuver": "maneuver", "ram": "ram",
-  "damage-control": "damage", "transport": "transport", "regain-power": "regain",
-  "regen-shields": "regen", "reroute-power": "reroute",
-  "calibrate-weapons": "calweap", "prepare": "prepare", "targeting-solution": "targeting",
-  "defensive-fire": "deffire", "fire": "fire", "modulate-shields": "modulate",
-  "tractor-beam": "tractor", "cloak": "cloak",
-  "calibrate-sensors": "calsens", "launch-probe": "probe", "reveal": "reveal",
-  "scan-for-weakness": "weakness", "sensor-sweep": "sweep",
-  "override": "override", "pass": "pass", "ready": "ready",
-  "ground-aim": "aim", "ground-prepare": "prepare", "ground-prone": "prone",
-  "ground-interact": "interact", "ground-attack": "attack", "ground-assist": "assist",
-  "ground-first-aid": "firstaid", "ground-create-advantage": "advantage",
-  "ground-direct": "direct", "ground-guard": "guard", "ground-sprint": "sprint",
-  "ground-task": "roll",
-};
 
 /** Tasks that need Reserve Power on a ship that keeps it. */
 const NEEDS_RESERVE = new Set(["warp", "regen-shields", "reroute-power"]);
@@ -236,7 +214,7 @@ const subOf = action => {
 function taskKey(hud, action, { colour, minor, index, token, actor, isShip }) {
   const pal = palette();
   const sub = subOf(action);
-  const iconId = sub === "fire" ? "fire" : action.key === "__cloak" ? "cloak" : TASK_ICON[action.key] ?? "roll";
+  const iconId = sub === "fire" ? "fire" : action.key === "__cloak" ? "cloak" : taskIconId(action.key);
   const lit = taskLit(hud, action, token, actor);
   const hasTarget = (game.user.targets?.size ?? 0) > 0;
   let off = null;

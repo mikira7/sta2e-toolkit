@@ -226,9 +226,18 @@
   transform: translate(-50%, -50%);
 }
 
-.sta2e-lcars-ring__segment-label i {
-  font-size: 16px;
-  line-height: 1;
+/* The Combat HUD console's line icons (combat-hud-icons.js), stroked in the
+   label's ink. The ring is drawn at ~62% in Foundry, so they run a little
+   larger and heavier than in the console to read at that size. */
+.sta2e-lcars-ring__icon {
+  display: block;
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .sta2e-lcars-ring__segment-label--branch {
@@ -237,8 +246,10 @@
   height: 30px;
 }
 
-.sta2e-lcars-ring__segment-label--branch i {
-  font-size: 13px;
+.sta2e-lcars-ring__segment-label--branch .sta2e-lcars-ring__icon {
+  width: 17px;
+  height: 17px;
+  stroke-width: 2.4;
 }
 
 .sta2e-lcars-ring__station-icon {

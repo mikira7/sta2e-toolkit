@@ -2,7 +2,8 @@
  * sta2e-toolkit | combat-hud-icons.js
  * Line icons for the console Combat HUD (24 x 24, stroked in currentColor).
  * Drawn for docs/combat-hud-mockups.html and copied from its sprite. A leaf
- * with no imports.
+ * with no imports. The LCARS action ring draws the same set, so a task shows the
+ * same icon on both surfaces: pick one through `taskIconId`, never a local map.
  */
 
 const PATHS = {
@@ -57,7 +58,41 @@ const PATHS = {
   "status": "<path d=\"M2 12h4l2.5-6 4 12 3-9 2 3H22\"/>",
   "shield": "<path d=\"M12 2.5l8 3v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10v-6z\"/>",
   "power": "<path d=\"M13 2L5 13.5h6L10 22l8-11.5h-6z\"/>",
+  // The action ring's own keys, drawn to match.
+  "crew": "<circle cx=\"12\" cy=\"7\" r=\"4\"/><path d=\"M4 21.5v-1a8 8 0 0 1 16 0v1\"/><path d=\"M15.5 15.5l1 2-1 3.5-1-3.5z\"/>",
+  "ship": "<ellipse cx=\"12\" cy=\"7\" rx=\"7\" ry=\"4.5\"/><path d=\"M12 11.5v3\"/><path d=\"M10 14.5h4l-.6 5h-2.8z\"/><path d=\"M10.5 16L6.5 18M13.5 16l4 2\"/><path d=\"M6.5 15v7M17.5 15v7\"/>",
+  "station": "<path d=\"M8 2.5h8a1 1 0 0 1 1 1V11H7V3.5a1 1 0 0 1 1-1z\"/><path d=\"M4.5 11h15v3.5h-15z\"/><path d=\"M4.5 11V8.5M19.5 11V8.5\"/><path d=\"M12 14.5v4.5M7.5 21.5h9\"/>",
+  "minor": "<circle cx=\"12\" cy=\"13.5\" r=\"7.5\"/><path d=\"M12 13.5V9.5M12 13.5l2.5 2\"/><path d=\"M9.5 2.5h5M12 2.5V6M18.2 7.3l1.6-1.6\"/>",
+  "major": "<circle cx=\"12\" cy=\"12\" r=\"9.5\"/><path d=\"M13 5.5L8 13h4l-1 5.5 5-7.5h-4z\"/>",
+  "comms": "<circle cx=\"12\" cy=\"10\" r=\"2\"/><path d=\"M12 12v9.5M8.5 21.5h7\"/><path d=\"M8.3 6.3a5.2 5.2 0 0 0 0 7.4M15.7 6.3a5.2 5.2 0 0 1 0 7.4M5.2 3.2a9.6 9.6 0 0 0 0 13.6M18.8 3.2a9.6 9.6 0 0 1 0 13.6\"/>",
+  "hull": "<path d=\"M12 2.5L20.5 7v10L12 21.5 3.5 17V7z\"/><path d=\"M3.5 7L12 11.5 20.5 7M12 11.5v10\"/>",
 };
+
+/** Which icon each Combat HUD task wears, keyed by the action's `key`. */
+const TASK_ICON = {
+  "assist": "assist", "assist-command": "assist", "direct": "direct", "rally": "rally",
+  "create-trait": "trait", "task-roll": "roll",
+  "impulse": "impulse", "thrusters": "thrusters", "prepare-warp": "prepwarp", "warp": "warp",
+  "attack-pattern": "pattern", "evasive-action": "evasive", "maneuver": "maneuver", "ram": "ram",
+  "damage-control": "damage", "transport": "transport", "regain-power": "regain",
+  "regen-shields": "regen", "reroute-power": "reroute",
+  "calibrate-weapons": "calweap", "prepare": "prepare", "targeting-solution": "targeting",
+  "defensive-fire": "deffire", "fire": "fire", "modulate-shields": "modulate",
+  "tractor-beam": "tractor", "cloak": "cloak",
+  "calibrate-sensors": "calsens", "launch-probe": "probe", "reveal": "reveal",
+  "scan-for-weakness": "weakness", "sensor-sweep": "sweep",
+  "override": "override", "pass": "pass", "ready": "ready",
+  "ground-aim": "aim", "ground-prepare": "prepare", "ground-prone": "prone",
+  "ground-interact": "interact", "ground-attack": "attack", "ground-assist": "assist",
+  "ground-first-aid": "firstaid", "ground-create-advantage": "advantage",
+  "ground-direct": "direct", "ground-guard": "guard", "ground-sprint": "sprint",
+  "ground-task": "roll",
+};
+
+/** The icon id for a task key; the d20 for a task with no icon of its own. */
+export function taskIconId(key) {
+  return TASK_ICON[key] ?? "roll";
+}
 
 /** One icon as inline SVG markup, or "" for an unknown id. */
 export function hudIcon(id, cls = "chx-i") {

@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- Served from the Foundry Data folder, so module and system paths resolve as they do in Foundry. -->
+<base href="/">
+<title>LCARS action ring — browser check</title>
+<link rel="stylesheet" href="modules/sta2e-toolkit/styles/lcars-action-ring.css">
+<style>
+  body { margin: 0; padding: 16px; background: #2a2d33; color: #ccc; font: 13px system-ui, sans-serif; }
+  h1 { font-size: 16px; margin: 0 0 4px; }
+  p { margin: 0 0 12px; color: #999; }
+  .bar { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+  .bar button { background: #22252b; color: #ddd; border: 1px solid #3a3e46; border-radius: 4px; padding: 3px 8px; cursor: pointer; }
+  .row { display: flex; gap: 24px; flex-wrap: wrap; align-items: flex-end; }
+  .cell { display: flex; flex-direction: column; gap: 6px; }
+  .cell > small { color: #999; }
+  /* The ring is position: fixed by the hotbar in Foundry; laid out in a grid here. The
+     open branches reach ~100px past the 240px ring, up and to both sides. */
+  .stage { position: relative; width: 470px; height: 380px; background: #1b1d21; border: 1px dashed #444; }
+  .stage > [data-ring] { position: absolute !important; left: 115px !important; bottom: 10px !important; transform: scale(var(--test-scale, 1)) !important; }
+  #log { margin-top: 14px; font: 12px ui-monospace, monospace; color: #9c9; white-space: pre-wrap; max-height: 160px; overflow: auto; }
+</style>
+</head>
+<body>
+<h1>LCARS action ring</h1>
+<p>Renders scripts/lcars-action-ring.js against stubbed Foundry globals, in each branch state, at 1:1 (Foundry draws it at 62.5%). Serve the Foundry Data folder and open /modules/sta2e-toolkit/tests/lcars-action-ring-browser.html.</p>
+<div class="bar">
+  <button data-theme="lcars-tng">TNG</button><button data-theme="lcars-fc">First Contact</button>
+  <button data-theme="tos-panel">TOS</button><button data-theme="tmp-console">TMP</button>
+  <button data-theme="ent-panel">ENT</button><button data-theme="klingon">Klingon</button><button data-theme="romulan">Romulan</button>
+  <button data-scale="1">1:1</button><button data-scale="0.625">Foundry size</button>
+</div>
+<div class="row" id="row"></div>
+<div id="log"></div>
+
+<script type="module">
+const log = (...a) => { const el = document.getElementById("log"); el.textContent = a.join(" ") + "\n" + el.textContent; };
+
+// ── Foundry stubs ────────────────────────────────────────────────────────────
+const settings = {
+  "sta2e-toolkit.hudTheme": "lcars-tng",
+  "sta2e-toolkit.lcarsRingEnabled": true,
+  "sta2e-toolkit.lcarsRingSize": 100,
+  "sta2e-toolkit.lcarsRingShipByActor": { pc: "ship" },
+  "sta2e-toolkit.lcarsRingActiveActorId": "pc",
+};
+const list = [];
+const actors = Object.assign(list, { get: id => list.find(a => a.id === id) });
+const mkActor = (id, name, extra = {}) => {
+  const a = { id, name, type: "character", img: "icons/svg/mystery-man.svg", items: [], flags: {}, ownership: { default: 3 },
+    system: { attributes: {}, disciplines: {} },
+    getFlag(scope, key) { return this.flags[key]; }, ...extra };
+  list.push(a);
+  return a;
+};
+const SYS = "systems/sta/assets/compendia/icons/";
+const ship = mkActor("ship", "USS Hathaway", { type: "starship", system: { systems: {}, departments: {} } });
+ship.items.push(
+  { id: "w1", type: "starshipweapon2e", name: "Phaser Banks", img: SYS + "starshipweapons-core/weapon-phaser-bank.svg" },
+  { id: "w2", type: "starshipweapon2e", name: "Photon Torpedoes", img: SYS + "starshipweapons-core/weapon-photon-torpedo.svg" },
+);
+const pc = mkActor("pc", "Lt. Brandt");
+pc.items.push(
+  { id: "g1", type: "characterweapon2e", name: "Phaser Type-2", flags: {}, getFlag() {} },
+  { id: "g2", type: "characterweapon2e", name: "Unarmed Strike", flags: {}, getFlag() {} },
+);
+ship.flags.crewManifest = { command: ["pc"], helm: [], navigator: [], comms: [], operations: [], tactical: ["pc"], sensors: [], medical: [] };
+const npc = mkActor("npc", "IKS Gr'oth", { type: "starship", system: { systems: {}, departments: {} } });
+npc.items.push({ id: "n1", type: "starshipweapon2e", name: "Disruptor Cannons" });
+
+const mkToken = actor => ({ id: "t-" + actor.id, actor, document: { texture: { src: actor.img } } });
+const tokens = [mkToken(ship), mkToken(pc), mkToken(npc)];
+
+globalThis.game = {
+  settings: { get: (m, k) => { if (!(`${m}.${k}` in settings)) throw new Error("unset"); return settings[`${m}.${k}`]; }, set: async (m, k, v) => { settings[`${m}.${k}`] = v; } },
+  user: { id: "u1", isGM: true, targets: new Set(), character: null, getFlag() {} },
+  users: [], modules: new Map(), i18n: { localize: k => k },
+  actors,
+  combat: { active: true, started: true, round: 2, combatants: [] },
+  sta2eToolkit: { combatHud: { triggerRingAction: (t, a, s) => log(`triggerRingAction ${a.key} ${s?.id ?? "-"}`), triggerRingWeapon: (t, id) => log(`triggerRingWeapon ${id}`) } },
+};
+globalThis.Hooks = { on() {}, once() {}, call() {}, callAll() {} };
+globalThis.ui = { notifications: { warn: log, info: log, error: log } };
+class Stub { constructor() {} static get DEFAULT_OPTIONS() { return {}; } }
+const mixin = B => class extends (B ?? Stub) {};
+globalThis.foundry = {
+  applications: {
+    api: { DialogV2: Object.assign(class extends Stub {}, { confirm: async () => true, wait: async () => null }),
+      ApplicationV2: Stub, HandlebarsApplicationMixin: mixin, DocumentSheetV2: Stub },
+    sheets: {}, apps: {}, ux: {}, handlebars: {},
+  },
+  utils: { deepClone: o => structuredClone(o), mergeObject: (a, b) => Object.assign(a, b), randomID: () => Math.random().toString(36).slice(2) },
+  data: { fields: {} }, abstract: { TypeDataModel: Stub, DataModel: Stub }, canvas: {}, documents: {}, appv1: { api: {} },
+};
+globalThis.PIXI = new Proxy({}, { get: () => Stub });
+globalThis.CONFIG = {};
+globalThis.canvas = { scene: { id: "scene" }, tokens: { controlled: [], placeables: tokens, get: id => tokens.find(t => t.id === id) } };
+
+const { LcarsActionRing } = await import("/modules/sta2e-toolkit/scripts/lcars-action-ring.js");
+const { CombatHUD } = await import("/modules/sta2e-toolkit/scripts/combat-hud.js");
+CombatHUD.isNpcShip = a => a?.id === "npc";
+CombatHUD.isActionAvailable = () => true;
+CombatHUD.hasTargetingSolution = () => true;
+CombatHUD.getTargetingSolution = () => ({ benefit: "system", system: "engines" });
+CombatHUD.hasCalibratesensors = () => true;
+
+const contexts = {
+  ground: { valid: true, kind: "ground", actor: pc, token: tokens[1], key: "ground:pc" },
+  ship: { valid: true, kind: "starship", actor: pc, ship, token: tokens[0], stationIds: ["command", "tactical"], key: "starship:ship" },
+  npc: { valid: true, kind: "npc-starship", actor: npc, ship: npc, token: tokens[2], stationIds: [], key: "npc-starship:scene:t-npc" },
+  none: { valid: false, reason: "Combat tracker is not active." },
+};
+const views = [
+  ["Out of combat", "none", null],
+  ["Ground · categories", "ground", { level: "categories" }],
+  ["Ground · Major", "ground", { level: "actions", categoryId: "major" }],
+  ["Ground · Minor", "ground", { level: "actions", categoryId: "minor" }],
+  ["Ground · Weapons", "ground", { level: "actions", categoryId: "weapons" }],
+  ["Bridge · Major (Command + Tactical)", "ship", { level: "actions", categoryId: "major" }],
+  ["Bridge · Minor", "ship", { level: "actions", categoryId: "minor" }],
+  ["Bridge · Targeting systems", "ship", { level: "targeting-systems", categoryId: "minor" }],
+  ["Bridge · Calibrate Sensors", "ship", { level: "sensor-choice", categoryId: "minor" }],
+  ["NPC ship · stations", "npc", { level: "stations" }],
+  ["NPC ship · Tactical", "npc", { level: "npc-categories", stationId: "tactical" }],
+  ["NPC ship · Tactical › Major", "npc", { level: "npc-actions", stationId: "tactical", categoryId: "major" }],
+  ["NPC ship · Targeting choice", "npc", { level: "targeting-choice", stationId: "tactical", categoryId: "minor" }],
+  ["NPC ship · Targeting systems", "npc", { level: "targeting-systems", stationId: "tactical", categoryId: "minor" }],
+];
+function draw() {
+  const row = document.getElementById("row");
+  row.innerHTML = "";
+  views.forEach(([label, ctxId, branch], i) => {
+    const cell = document.createElement("div");
+    cell.className = "cell";
+    cell.innerHTML = `<small>${label}</small><div class="stage"></div>`;
+    row.appendChild(cell);
+    const ctx = contexts[ctxId];
+    const ring = new LcarsActionRing();
+    ring._combatContext = () => ctx;
+    ring._activeActor = pc;
+    if (branch) ring._combatBranch = { key: ctx.key, categoryId: null, stationId: null, ...branch };
+    game.combat.active = ctxId !== "none";
+    const npcToken = ctxId === "npc" ? tokens[2] : null;
+    ring._npcShipToken = npcToken;
+    // The stylesheet hangs off the ring's id, so every copy keeps it; a fresh ring
+    // removes any element with that id, so the others are parked while it renders.
+    ring.refresh = () => {
+      const others = [...document.querySelectorAll("[data-ring]")].filter(el => el !== ring._el);
+      others.forEach(el => { el.id = "parked"; });
+      try {
+        ring._render(pc, npcToken);
+        ring._el.dataset.ring = "";
+        cell.querySelector(".stage").appendChild(ring._el);
+      } catch (e) { log("ERROR " + label + ": " + e.stack); }
+      others.forEach(el => { el.id = "sta2e-lcars-action-ring"; });
+    };
+    ring.refresh();
+  });
+}
+document.querySelector(".bar").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.theme) settings["sta2e-toolkit.hudTheme"] = b.dataset.theme;
+  if (b.dataset.scale) document.body.style.setProperty("--test-scale", b.dataset.scale);
+  draw();
+});
+draw();
+window.__draw = draw;
+</script>
+</body>
+</html>
