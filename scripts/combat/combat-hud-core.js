@@ -14776,7 +14776,9 @@ export class CombatHUD {
   // Called ONCE per attack after all its breaches are applied.
   // High Yield's two breaches are one attack; Devastating Attack is a separate one.
 
-  static async _resolveAttackOutcome(actor, token, totalBreaches, { suppressCriticalDestruction = false } = {}) {
+  static async _resolveAttackOutcome(actor, token, totalBreaches, {
+    suppressCriticalDestruction = false, destroyOutright = false, destroyReason = null,
+  } = {}) {
     const scale         = actor.system?.scale ?? 1;
     const currentStatus = CombatHUD.getShipStatus(actor);
     const isNpc         = CombatHUD.isNpcShip(actor);
@@ -14801,6 +14803,14 @@ export class CombatHUD {
 
     } else if (currentStatus === "disabled") {
       if (suppressCriticalDestruction) return;
+
+      // A caller that wants it (a storm's shockwave set to destroy when lethal)
+      // skips the GM card and the death throes: the ship is destroyed now.
+      if (destroyOutright) {
+        await CombatHUD._destroyShip(actor, token,
+          destroyReason ?? `Additional breach suffered while at critical damage. ${actor.name} is destroyed.`);
+        return;
+      }
 
       // Ship was already critical — this attack would destroy it. Hand off to the
       // GM-gated death-throes sequence rather than killing it instantly.
@@ -15545,10 +15555,14 @@ export class CombatHUD {
     const hasDampening  = !!payload.dampening;
     const hasDepleting  = !!payload.depleting;
     const dampenedReservePower = hasDampening && CombatHUD.hasSpendableReservePower(actor);
-    const currentShields = actor.system?.shields?.value ?? 0;
+    // bypassShields: the hit lands as if the shields were down — a breach, and the
+    // shields themselves are left as they are (a storm's shockwave can do this).
+    const bypassShields  = payload.bypassShields === true;
+    const actualShields  = actor.system?.shields?.value ?? 0;
+    const currentShields = bypassShields ? 0 : actualShields;
     const maxShields     = actor.system?.shields?.max   ?? 0;
     const wasShaken      = actor.system?.shaken         ?? false;
-    const newShields     = Math.max(0, currentShields - finalDamage);
+    const newShields     = bypassShields ? actualShields : Math.max(0, currentShields - finalDamage);
     const pctAfter       = maxShields > 0 ? newShields / maxShields : 0;
     const shieldImpact = currentShields > 0 ? {
       preShields: currentShields,
@@ -15581,7 +15595,7 @@ export class CombatHUD {
     if (currentShields === 0) {
       // Shields were already at 0 — additional breach, nothing else
       breachCount++;
-      shakenNotes.push("💥 BREACH — shields were already down");
+      shakenNotes.push(bypassShields ? "💥 BREACH — the hit bypassed the shields" : "💥 BREACH — shields were already down");
     } else {
       // ── 50% threshold ─────────────────────────────────────────────────────
       if (pctBefore > 0.50 && pctAfter <= 0.50) {
@@ -15686,7 +15700,11 @@ export class CombatHUD {
         });
         shipAttackAnimationPlayed = true;
       }
-      await CombatHUD._resolveAttackOutcome(actor, token, finalTotalBreaches, { suppressCriticalDestruction: criticalDestructionSuppressed });
+      await CombatHUD._resolveAttackOutcome(actor, token, finalTotalBreaches, {
+        suppressCriticalDestruction: criticalDestructionSuppressed,
+        destroyOutright: payload.destroyOutright === true,
+        destroyReason: payload.destroyReason ?? null,
+      });
     }
 
     // ── Build result chat card ─────────────────────────────────────────────────

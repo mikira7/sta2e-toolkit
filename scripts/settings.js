@@ -1910,6 +1910,27 @@ export function registerSettings() {
     },
   });
 
+  game.settings.register("sta2e-toolkit", "stormQuality", {
+    name: "Storm Vortex — Quality (this device)",
+    hint: "How Storm Vortex Regions are drawn on this device. Low uses less cloud detail; "
+        + "Off draws no storms at all. Affects only your own view.",
+    scope: "client", config: true, type: String, default: "high",
+    choices: {
+      high: "High — full cloud detail",
+      low:  "Low — less cloud detail",
+      off:  "Off — no storms drawn",
+    },
+    onChange: () => {
+      import("./storm-vortex-behavior.js").then(m => m.resyncStorms()).catch(() => { /* canvas not up */ });
+    },
+  });
+
+  game.settings.register("sta2e-toolkit", "stormCameraShake", {
+    name: "Storm Vortex — Shockwave Shake (this device)",
+    hint: "Shake the view as a storm's detonation shockwave passes. Off for anyone who finds screen shake uncomfortable.",
+    scope: "client", config: true, type: Boolean, default: true,
+  });
+
   // Client scope for the same reason as the Scene Warp quality: it is a look,
   // and each viewer draws the wake for themselves off the replicated move.
   game.settings.register("sta2e-toolkit", "ringDustWake", {

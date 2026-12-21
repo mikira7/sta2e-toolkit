@@ -95,6 +95,7 @@ import { registerRegionSplineTool } from "./region-spline-tool.js";
 import { registerWarpViewscreenBehavior } from "./warp-viewscreen-behavior.js";
 import { registerRegionTerrainBehaviors } from "./region-terrain-behaviors.js";
 import { registerWaterSurfaceBehavior } from "./water-surface-behavior.js";
+import { registerStormVortexBehavior } from "./storm-vortex-behavior.js";
 import { registerWaterWake } from "./water-wake-vfx.js";
 import { registerRandomTeleportBehavior } from "./random-teleport-behavior.js";
 import { registerDoorLightBehavior } from "./door-light-behavior.js";
@@ -629,6 +630,7 @@ Hooks.once("init", () => {
   registerWarpViewscreenBehavior();
   registerRegionTerrainBehaviors();
   registerWaterSurfaceBehavior();
+  registerStormVortexBehavior();
   registerRandomTeleportBehavior();
   registerDoorLightBehavior();
   registerRegionLogicBehavior();

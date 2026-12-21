@@ -26,7 +26,8 @@
       "randomTeleport": {},
       "doorLightControl": {},
       "regionLogic": {},
-      "waterSurface": {}
+      "waterSurface": {},
+      "stormVortex": {}
     }
   },
   "styles": [

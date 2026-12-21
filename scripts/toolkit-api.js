@@ -22,6 +22,9 @@ import { setDoorLightState as _setDoorLightState, resetDoorLightUses as _resetDo
 import { resetRandomTeleport as _resetRandomTeleport } from "./random-teleport-behavior.js";
 import { sendWaterSet as _sendWaterSet } from "./water-surface-behavior.js";
 import {
+  strikeStormLightning as _strikeStormLightning, collapseStorm as _collapseStorm, restoreStorm as _restoreStorm,
+} from "./storm-vortex-behavior.js";
+import {
   fireRegionLogic as _fireRegionLogic, setRegionLogicGraph as _setRegionLogicGraph,
   resetRegionLogic as _resetRegionLogic, convertToRegionLogic as _convertToRegionLogic,
   setRegionLogicNodeEnabled as _setRegionLogicNodeEnabled,
@@ -143,6 +146,28 @@ export class ToolkitAPI {
    * Surface behavior, for every client. Takes the behavior or its UUID.
    */
   sendWaterSet(behaviorOrUuid) { return _sendWaterSet(behaviorOrUuid); }
+
+  /**
+   * GM only. A big lightning strike in a Storm Vortex behavior, for every
+   * client, right now. Takes the behavior or its UUID.
+   */
+  strikeStormLightning(behaviorOrUuid) { return _strikeStormLightning(behaviorOrUuid); }
+
+  /**
+   * GM only. Collapse a Storm Vortex in on its core and detonate it, for every
+   * client. The shockwave deals the behavior's Shockwave Damage to every ship in
+   * the Region as it reaches it. `{confirm: false}` skips the dialog.
+   */
+  collapseStorm(behaviorOrUuid, opts) { return _collapseStorm(behaviorOrUuid, opts); }
+
+  /** GM only. Bring back a storm that has collapsed. */
+  restoreStorm(behaviorOrUuid) { return _restoreStorm(behaviorOrUuid); }
+
+  /** GM only. The floating control panel for a Storm Vortex behavior. */
+  async openStormPanel(behaviorOrUuid) {
+    const { openStormPanel } = await import("./storm-panel.js");
+    return openStormPanel(behaviorOrUuid);
+  }
 
   /** GM only. The same reset for a Once Per Token Door & Light Control behavior. */
   resetDoorLightUses(behaviorOrUuid, tokenOrUuid = null) { return _resetDoorLightUses(behaviorOrUuid, tokenOrUuid); }

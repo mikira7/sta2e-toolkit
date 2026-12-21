@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Storm Vortex</title>
+<style>
+body{background:#05070c;color:#c7d9ef;font:14px system-ui;margin:16px}
+.grid{display:flex;flex-wrap:wrap;gap:14px}
+figure{margin:0}figcaption{font-size:12px;color:#8aa;margin-top:4px}
+canvas{display:block}
+pre{color:#91d8ac;white-space:pre-wrap}
+</style></head><body>
+<h1>Storm Vortex — shader preview</h1>
+<p>The real GLSL from <code>scripts/storm-shader.js</code> and the real strike schedule and clock from
+<code>scripts/storm-lightning.js</code>, in raw WebGL 1 over an ocean-blue "map" (so the ground shadow shows), one canvas per preset.
+Bolts are drawn on a 2D canvas laid over each one, as storm-vfx.js draws them with Graphics.
+Serve from the module root. Click a canvas to call a strike. <code>?t=ms</code> freezes the clock; <code>?flat</code> turns Volume and Ground Shadow off; <code>?compare</code> draws each preset lit and flat side by side; <code>?only=id</code> draws one preset.</p>
+<pre id="log">Loading…</pre>
+<div class="grid" id="grid"></div>
+<script type="module">
+import { STORM_VERT, STORM_FRAG, MAX_FLASHES } from "/scripts/storm-shader.js";
+import { STORM_PRESETS } from "/scripts/storm-presets.js";
+import { collapseState, debrisParticles, particleAt, shockFronts, BLAST_S } from "/scripts/storm-collapse.js";
+import { SHOCK_VERT, SHOCK_FRAG } from "/scripts/storm-shock-shader.js";
+import { stormClock, coreClock, cycleSecondsFor, strikesBetween, calledStrike, strikeIntensity, hashString, SLOT_S, STRIKE_LIFE_S } from "/scripts/storm-lightning.js";
+
+const log = document.getElementById("log");
+const out = [];
+const GRID = 30, W = 420, H = 420;
+const frozen = Number(new URLSearchParams(location.search).get("t")) || 0;
+// ?collapse loops a collapse every few seconds (?ct=ms freezes a moment of it,
+// counted from the start of the collapse). The blast is drawn on the 2D overlay
+// from the same storm-collapse.js functions the renderer uses.
+const COLLAPSE = new URLSearchParams(location.search).has("collapse");
+const CT = Number(new URLSearchParams(location.search).get("ct"));
+const COLLAPSE_S = 4, PAUSE_S = Number(new URLSearchParams(location.search).get("pause") ?? 1.5);
+const PERIOD_MS = (COLLAPSE_S + PAUSE_S + BLAST_S + 1.5) * 1000;
+const hex = s => [1, 3, 5].map(i => parseInt(s.slice(i, i + 2), 16) / 255);
+
+function compile(gl, type, src) {
+  const sh = gl.createShader(type); gl.shaderSource(sh, src); gl.compileShader(sh);
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+  return sh;
+}
+
+// The Region: a circle with a bite out of it, to show the inside feather.
+function maskCanvas(feather) {
+  const c = document.createElement("canvas"); c.width = W; c.height = H;
+  const ctx = c.getContext("2d");
+  ctx.filter = `blur(${feather}px)`;
+  ctx.fillStyle = "#fff";
+  ctx.beginPath();
+  ctx.arc(W / 2, H / 2, W * 0.48, 0, Math.PI * 2);
+  ctx.rect(W * 0.86, H * 0.05, W * 0.12, H * 0.2);
+  ctx.fill("evenodd");
+  return c;
+}
+
+const runs = [];
+const params = new URLSearchParams(location.search);
+const only = params.get("only");
+const cases = [];
+for (const [id, preset] of Object.entries(STORM_PRESETS)) {
+  if (only && only !== id) continue;
+  cases.push([id, preset, params.has("flat")]);
+  if (params.has("compare")) cases.push([id, preset, true]);
+}
+for (const [id, preset, flat] of cases) {
+  const d = preset.defaults;
+  const fig = document.createElement("figure");
+  fig.style.position = "relative";
+  const cv = document.createElement("canvas"); cv.width = W; cv.height = H;
+  const ov = document.createElement("canvas"); ov.width = W; ov.height = H;
+  Object.assign(ov.style, { position: "absolute", left: 0, top: 0, pointerEvents: "none" });
+  const sk = document.createElement("canvas"); sk.width = W; sk.height = H;
+  Object.assign(sk.style, { position: "absolute", left: 0, top: 0, pointerEvents: "none" });
+  fig.append(cv, sk, ov, Object.assign(document.createElement("figcaption"), { textContent: preset.label + (flat ? " — flat" : "") }));
+  document.getElementById("grid").append(fig);
+  const gl = cv.getContext("webgl", { premultipliedAlpha: true, alpha: true });
+  const g2 = ov.getContext("2d");
+  try {
+    const vs = STORM_VERT.replace("uniform mat3 translationMatrix;\nuniform mat3 projectionMatrix;", "")
+      .replace("(projectionMatrix * translationMatrix * vec3(aVertexPosition, 1.0)).xy", "vec2(aVertexPosition.x * 2.0 - 1.0, 1.0 - aVertexPosition.y * 2.0)");
+    const prog = gl.createProgram();
+    gl.attachShader(prog, compile(gl, gl.VERTEX_SHADER, vs));
+    gl.attachShader(prog, compile(gl, gl.FRAGMENT_SHADER, STORM_FRAG));
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+    gl.useProgram(prog);
+    const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
+    const loc = gl.getAttribLocation(prog, "aVertexPosition");
+    gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, maskCanvas(d.edgeSoftness * GRID * 0.5));
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    const U = n => gl.getUniformLocation(prog, n);
+    const R = W * 0.48 * d.stormSize / 100, C = [W / 2, H / 2];
+    gl.uniform1i(U("uMask"), 0);
+    gl.uniform1f(U("uAlpha"), 1);
+    gl.uniform2f(U("uOrigin"), 0, 0); gl.uniform2f(U("uSize"), W, H);
+    gl.uniform2f(U("uCenter"), C[0], C[1]); gl.uniform1f(U("uRadius"), R);
+    gl.uniform1f(U("uDir"), d.spinDirection === "cw" ? 1 : -1);
+    gl.uniform4f(U("uShape"), d.arms, d.twist / 100, d.armStrength / 100, d.eyeSize / 100);
+    gl.uniform4f(U("uMotion"), d.shear / 100 * 0.6, d.inflow / 100, d.turbulence / 100, d.coverage / 100);
+    const cycleS = cycleSecondsFor(d.shear / 100, d.gravity / 100);
+    gl.uniform1f(U("uCycleT"), cycleS);
+    gl.uniform1f(U("uScale"), R / (d.cloudScale * GRID));
+    gl.uniform1f(U("uOct"), 5);
+    gl.uniform3fv(U("uCloud"), hex(d.cloudColor)); gl.uniform3fv(U("uShadow"), hex(d.shadowColor));
+    gl.uniform3fv(U("uEye"), hex(d.eyeColor)); gl.uniform3fv(U("uPlasma"), hex(d.plasmaColor));
+    gl.uniform3fv(U("uFlashColor"), hex(d.lightningColor));
+    gl.uniform4f(U("uLook"), d.plasma / 100, d.plasmaPulse / 100, d.eyewall / 100, d.opacity / 100);
+    gl.uniform1f(U("uFlashGlow"), d.flashGlow / 100);
+
+    const sb = d.lightAngle * Math.PI / 180;
+    gl.uniform2f(U("uSun"), Math.sin(sb), -Math.cos(sb));
+    gl.uniform4f(U("uVolume"), flat ? 0 : d.volume / 100, flat ? 0 : d.groundShadow / 100, d.cloudHeight * GRID / R, 1);
+    gl.uniform4f(U("uCore"), d.coreGlow / 100, d.coreSize / 100, d.coreFlare / 100, d.gravity / 100);
+    gl.uniform3fv(U("uCoreColor"), hex(d.coreColor));
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    const seed = hashString(`Preview.${id}`);
+    const opts = { eye: d.eyeSize / 100, boltSize: d.boltSize / 100 };
+    const strikes = [];
+    let lastSlot = Math.floor((frozen || Date.now()) / 1000 / SLOT_S);
+    cv.addEventListener("click", () => strikes.push(calledStrike(seed, Date.now(), opts)));
+    let frames = 0, tStart = performance.now();
+    let debris = [], debrisStamp = -1;
+    // The shockwave shader, on its own WebGL canvas.
+    const sgl = sk.getContext("webgl", { premultipliedAlpha: true, alpha: true });
+    const svs = SHOCK_VERT.replace("uniform mat3 translationMatrix;\nuniform mat3 projectionMatrix;", "")
+      .replace("(projectionMatrix * translationMatrix * vec3(aVertexPosition, 1.0)).xy", "vec2(aVertexPosition.x * 2.0 - 1.0, 1.0 - aVertexPosition.y * 2.0)");
+    const sprog = sgl.createProgram();
+    sgl.attachShader(sprog, compile(sgl, sgl.VERTEX_SHADER, svs));
+    sgl.attachShader(sprog, compile(sgl, sgl.FRAGMENT_SHADER, SHOCK_FRAG));
+    sgl.linkProgram(sprog);
+    if (!sgl.getProgramParameter(sprog, sgl.LINK_STATUS)) throw new Error("shock: " + sgl.getProgramInfoLog(sprog));
+    sgl.useProgram(sprog);
+    const sbuf = sgl.createBuffer(); sgl.bindBuffer(sgl.ARRAY_BUFFER, sbuf);
+    sgl.bufferData(sgl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), sgl.STATIC_DRAW);
+    const sloc = sgl.getAttribLocation(sprog, "aVertexPosition");
+    sgl.enableVertexAttribArray(sloc); sgl.vertexAttribPointer(sloc, 2, sgl.FLOAT, false, 0, 0);
+    const SU = n => sgl.getUniformLocation(sprog, n);
+    sgl.uniform1f(SU("uAlpha"), 1);
+    sgl.uniform2f(SU("uOrigin"), 0, 0); sgl.uniform2f(SU("uSize"), W, H);
+    sgl.uniform2f(SU("uCenter"), W / 2, H / 2);
+    sgl.uniform3fv(SU("uFringe"), hex(d.plasmaColor)); sgl.uniform3fv(SU("uCoreCol"), hex(d.coreColor));
+    sgl.enable(sgl.BLEND); sgl.blendFunc(sgl.ONE, sgl.ONE_MINUS_SRC_ALPHA);
+    const reach = Math.hypot(W / 2, H / 2) * 1.05;
+    const dot = (x, y, r, col, a) => {
+      const gr = g2.createRadialGradient(x, y, 0, x, y, r);
+      gr.addColorStop(0, col); gr.addColorStop(1, "rgba(0,0,0,0)");
+      g2.globalAlpha = a; g2.fillStyle = gr; g2.beginPath(); g2.arc(x, y, r, 0, Math.PI * 2); g2.fill();
+    };
+    const ring = (r, col, a) => {
+      g2.globalAlpha = a; g2.strokeStyle = col;
+      g2.lineWidth = Math.max(1.5, r * 0.05); g2.beginPath(); g2.arc(C[0], C[1], r, 0, Math.PI * 2); g2.stroke();
+      g2.globalAlpha = a * 0.3; g2.lineWidth = r * 0.25; g2.beginPath(); g2.arc(C[0], C[1], r * 0.86, 0, Math.PI * 2); g2.stroke();
+    };
+    function drawBlast(st) {
+      g2.globalCompositeOperation = "lighter";
+      if (st.phase === "collapse" && st.implode > 0) ring(R * Math.max(0.04, 1 - Math.pow(st.implode, 0.7)), d.coreColor, 0.75 * Math.sin(Math.PI * st.implode));
+      const b = st.blastS;
+      if (st.flash > 0) dot(C[0], C[1], R * (0.25 + 1.4 * (1 - st.flash)), "#ffffff", Math.min(1, st.flash * 1.2));
+      const sf = shockFronts(b);
+      sgl.clearColor(0, 0, 0, 0); sgl.clear(sgl.COLOR_BUFFER_BIT);
+      if (b >= 0) {
+        sgl.uniform1f(SU("uReach"), reach);
+        sgl.uniform4f(SU("uFront"), sf.front, sf.echo, sf.frontK, sf.echoK);
+        sgl.uniform4f(SU("uBlast"), b, st.flash, sf.rays, (debrisStamp % 9973) / 9973);
+        sgl.drawArrays(sgl.TRIANGLE_STRIP, 0, 4);
+      }
+      const tints = ["#ffffff", d.coreColor, d.plasmaColor];
+      if (b >= 0) for (const part of debris) {
+        const at = particleAt(part, b);
+        if (!at || at.alpha <= 0.01) continue;
+        const x = C[0] + at.x * R, y = C[1] + at.y * R;
+        g2.globalAlpha = at.alpha;
+        if (part.kind === 0) {
+          const len = Math.max(2, Math.min(R * 0.3, at.speed * R * 0.07));
+          g2.strokeStyle = tints[part.tint]; g2.lineWidth = 1.2 * part.size; g2.lineCap = "round";
+          g2.beginPath(); g2.moveTo(x - Math.cos(at.heading) * len / 2, y - Math.sin(at.heading) * len / 2);
+          g2.lineTo(x + Math.cos(at.heading) * len / 2, y + Math.sin(at.heading) * len / 2); g2.stroke();
+        } else dot(x, y, 3 * part.size, tints[part.tint], at.alpha);
+      }
+      g2.globalAlpha = 1; g2.globalCompositeOperation = "source-over";
+    }
+    runs.push(() => {
+      const nowMs = frozen || Date.now();
+      const clk = stormClock(nowMs, d.spinSpeed, seed, cycleS);
+      const slot = Math.floor(nowMs / 1000 / SLOT_S);
+      if (!frozen) strikes.push(...strikesBetween(seed, lastSlot, slot, d.lightning, opts));
+      lastSlot = slot;
+      const now = nowMs / 1000;
+      while (strikes.length && now - strikes[0].at > STRIKE_LIFE_S) strikes.shift();
+      gl.clearColor(0.16, 0.33, 0.45, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.uniform4fv(U("uCycle"), clk.cycle);
+      gl.uniform4fv(U("uOffsets"), clk.offsets);
+      const core = coreClock(nowMs, d.corePulse);
+      let st = collapseState(0, 0, COLLAPSE_S, PAUSE_S), stamp = 0;
+      if (COLLAPSE) {
+        stamp = Number.isFinite(CT) && CT > 0 ? nowMs - CT : nowMs - (nowMs % PERIOD_MS);
+        st = collapseState(nowMs, stamp, COLLAPSE_S, PAUSE_S);
+        if (stamp !== debrisStamp) { debrisStamp = stamp; debris = debrisParticles((seed ^ (stamp % 2147483647)) >>> 0, 320); }
+      }
+      gl.uniform1f(U("uPhase"), (clk.phase + st.extraPhase) % (Math.PI * 2));
+      gl.uniform4f(U("uCoreTime"), core.pulse, core.ripple, Math.max(d.gravityWaves / 100, st.p * 0.8), 0);
+      gl.uniform4f(U("uCore"), Math.max(d.coreGlow / 100, st.p * 0.7) * (1 + 2 * st.heat), Math.max(d.coreSize / 100, 0.04 * st.p),
+        Math.max(d.coreFlare / 100, st.heat), Math.max(d.gravity / 100, st.p * 0.9));
+      gl.uniform4f(U("uCore"), Math.max(d.coreGlow / 100, st.p * 0.7) * (1 + 2 * st.heat) * (1 - 0.9 * st.hush + 0.55 * st.hush * st.throb),
+        Math.max(d.coreSize / 100, 0.04 * st.p), Math.max(d.coreFlare / 100, st.heat), Math.max(d.gravity / 100, st.p * 0.9));
+      gl.uniform4f(U("uCollapse"), st.scale, st.heat, st.fade, st.cloudFade);
+      if (st.phase === "done") { gl.clearColor(0.16, 0.33, 0.45, 1); gl.clear(gl.COLOR_BUFFER_BIT); g2.clearRect(0, 0, W, H); sgl.clear(sgl.COLOR_BUFFER_BIT); return; }
+      const arr = new Float32Array(MAX_FLASHES * 4);
+      g2.clearRect(0, 0, W, H);
+      strikes.slice(-MAX_FLASHES).forEach((s, i) => {
+        const k = strikeIntensity(s, now - s.at);
+        arr.set([C[0] + s.x * R, C[1] + s.y * R, R * 0.35, k], i * 4);
+        if (!s.bolt || k <= 0.01) return;
+        const tr = p => [C[0] + p.x * R, C[1] + p.y * R];
+        g2.lineCap = g2.lineJoin = "round";
+        g2.globalCompositeOperation = "lighter";
+        for (const [w, col, a] of [[6, d.lightningColor, 0.35 * k], [1.8, "#ffffff", Math.min(1, k)]]) {
+          g2.strokeStyle = col; g2.globalAlpha = a; g2.lineWidth = w;
+          for (const line of [s.bolt.main, ...s.bolt.branches]) {
+            g2.beginPath(); line.forEach((p, j) => { const [x, y] = tr(p); j ? g2.lineTo(x, y) : g2.moveTo(x, y); }); g2.stroke();
+          }
+        }
+        g2.globalAlpha = 1;
+      });
+      gl.uniform4fv(U("uFlashes"), arr);
+      if (COLLAPSE) drawBlast(st);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      frames++;
+    });
+    out.push(`${preset.label}: compiled`);
+  } catch (err) {
+    out.push(`${preset.label}: FAILED — ${err.message}`);
+  }
+}
+log.textContent = out.join("\n") + (out.some(l => l.includes("FAILED")) ? "" : "\nAll shaders compiled and linked.");
+window.__stormLog = log.textContent;
+const frame = () => { for (const r of runs) r(); if (!frozen) requestAnimationFrame(frame); };
+requestAnimationFrame(frame);
+</script>
+</body></html>
