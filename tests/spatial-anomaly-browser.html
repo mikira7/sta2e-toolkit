@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Spatial Anomaly</title>
+<style>
+body{background:#05070c;color:#c7d9ef;font:14px system-ui;margin:12px}
+.grid{display:flex;flex-wrap:wrap;gap:10px}
+figure{margin:0}figcaption{font-size:12px;color:#8aa;margin-top:2px}
+canvas{display:block}
+pre{color:#91d8ac;white-space:pre-wrap;margin:4px 0}
+</style></head><body>
+<p>The real GLSL (<code>scripts/anomaly-shader.js</code>) and timeline (<code>scripts/anomaly-aperture.js</code>) in raw WebGL 1.
+Serve from the module root. Click a canvas to close or open it. <code>?t=ms</code> freezes the clock;
+<code>?at=s</code> freezes a moment of the opening, <code>?close=s</code> of the closing; <code>?only=id</code> draws one preset;
+<code>?strip</code> draws a preset's opening and closing as a row of moments; <code>?px=n</code> sets the size;
+<code>?tilt=deg&toward=deg&depth=0..100&thick=0..100</code> leans them, <code>?tilts</code> draws each preset at a row of tilts.</p>
+<pre id="log">Loading…</pre>
+<div class="grid" id="grid"></div>
+<script type="module">
+import { ANOMALY_VERT, ANOMALY_FRAG, anomalyLookUniforms, vortexUniform, jetUniform } from "/scripts/anomaly-shader.js";
+import { ANOMALY_PRESETS, ANOMALY_FORM_INDEX } from "/scripts/anomaly-presets.js";
+import { apertureState, apertureLook, unsteady, arcsAt, fitHalfLength, isOpenPhase } from "/scripts/anomaly-aperture.js";
+import { stormClock, coreClock, hashString, CYCLE_S } from "/scripts/storm-lightning.js";
+
+const q = new URLSearchParams(location.search);
+const PX = Number(q.get("px")) || 300, GRID = 30, frozen = Number(q.get("t")) || 0;
+const hex = s => [1, 3, 5].map(i => parseInt(s.slice(i, i + 2), 16) / 255);
+const log = document.getElementById("log");
+const errors = [], runs = [];
+function compile(gl, type, src) {
+  const sh = gl.createShader(type); gl.shaderSource(sh, src); gl.compileShader(sh);
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+  return sh;
+}
+// A starfield "map" under everything, so transparency shows.
+const map = document.createElement("canvas"); map.width = map.height = PX;
+{ const c = map.getContext("2d"); c.fillStyle = "#070a14"; c.fillRect(0, 0, PX, PX);
+  for (let i = 0; i < 260; i++) { c.fillStyle = `rgba(255,255,255,${(i * 37 % 80) / 100 + 0.1})`; c.fillRect((i * 7919) % PX, (i * 104729) % PX, 1.2, 1.2); } }
+
+const cfgOf = d => ({
+  formIndex: ANOMALY_FORM_INDEX[d.form], dir: d.spinDirection === "cw" ? 1 : -1,
+  rim: hex(d.rimColor), body: hex(d.bodyColor), core: hex(d.coreColor), arc: hex(d.arcColor),
+  ...Object.fromEntries(["opacity", "glow", "coreGlow", "coreSize", "twist", "twister", "eye", "jet", "instability", "inflow", "turbulence", "raggedness", "throat", "stars", "flare"].map(k => [k, d[k] / 100])),
+  detail: d.detail,
+  tilt: Number(q.get("tilt")) || 0, tiltToward: Number(q.get("toward")) || 0, depth: Number(q.get("depth") ?? 70) / 100,
+});
+const cases = [];
+for (const [id, p] of Object.entries(ANOMALY_PRESETS)) {
+  if (q.get("only") && q.get("only") !== id) continue;
+  if (q.has("strip")) {
+    for (const s of [0.15, 0.5, 1, 1.6, 2.2, 2.8, 3.4, 4, 5]) cases.push([id, p, { at: s }, `open +${s}s`]);
+    for (const s of [0.8, 1.5, 1.9, 2.2]) cases.push([id, p, { close: s }, `close +${s}s`]);
+  } else if (q.has("tilts")) {
+    for (const t of [0, 25, 45, 60, 75]) cases.push([id, p, { at: null, close: null, tilt: t }, `${t}°`]);
+  } else cases.push([id, p, { at: q.has("at") ? Number(q.get("at")) : null, close: q.has("close") ? Number(q.get("close")) : null }, ""]);
+}
+for (const [id, preset, when, note] of cases) {
+  const d = preset.defaults, cfg = { ...cfgOf(d), ...(when.tilt != null ? { tilt: when.tilt } : {}) };
+  const fig = document.createElement("figure");
+  const cv = document.createElement("canvas"); cv.width = cv.height = PX;
+  cv.style.background = `url(${map.toDataURL()})`;
+  fig.append(cv, Object.assign(document.createElement("figcaption"), { textContent: `${preset.label} ${note}` }));
+  document.getElementById("grid").append(fig);
+  const gl = cv.getContext("webgl", { premultipliedAlpha: true, alpha: true, preserveDrawingBuffer: true });
+  try {
+    const vs = ANOMALY_VERT.replace("uniform mat3 translationMatrix;\nuniform mat3 projectionMatrix;", "")
+      .replace("(projectionMatrix * translationMatrix * vec3(aVertexPosition, 1.0)).xy", "vec2(aVertexPosition.x * 2.0 - 1.0, 1.0 - aVertexPosition.y * 2.0)");
+    const prog = gl.createProgram();
+    gl.attachShader(prog, compile(gl, gl.VERTEX_SHADER, vs));
+    gl.attachShader(prog, compile(gl, gl.FRAGMENT_SHADER, ANOMALY_FRAG));
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+    gl.useProgram(prog);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
+    const loc = gl.getAttribLocation(prog, "aVertexPosition");
+    gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    // The Region: a square, feathered.
+    const mc = document.createElement("canvas"); mc.width = mc.height = PX;
+    const c2 = mc.getContext("2d"), pad = d.edgeSoftness * GRID * 0.5;
+    c2.filter = `blur(${pad}px)`; c2.fillStyle = "#fff"; c2.fillRect(6, 6, PX - 12, PX - 12);
+    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, mc);
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+    const set = (name, v) => {
+      const l = gl.getUniformLocation(prog, name);
+      if (!Array.isArray(v)) return gl.uniform1f(l, v);
+      gl[`uniform${v.length}fv`](l, v);
+    };
+    const asp = d.aspect / 100, ang = d.angle * Math.PI / 180;
+    const half = fitHalfLength(PX - 12, PX - 12, asp, d.angle) * d.size / 100;
+    gl.uniform1i(gl.getUniformLocation(prog, "uMask"), 0);
+    set("uAlpha", 1); set("uOrigin", [0, 0]); set("uSize", [PX, PX]); set("uCenter", [PX / 2, PX / 2]);
+    set("uFrame", [half, asp, Math.cos(ang), Math.sin(ang)]); set("uCycleT", CYCLE_S);
+    for (const [k, v] of Object.entries(anomalyLookUniforms(cfg))) set(k, v);
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    const seed = hashString(`Preview.${id}`);
+    const ap = { open: true, at: 0, from: 0, openTime: 3, closeTime: 2, stayOpen: 0 };
+    cv.addEventListener("click", () => {
+      const st = apertureState(Date.now(), ap);
+      Object.assign(ap, { from: Math.min(1, st.open), open: !isOpenPhase(st.phase), at: Date.now() });
+    });
+    runs.push(() => {
+      const now = frozen || Date.now();
+      let a = ap;
+      if (when.at != null) a = { ...ap, open: true, from: 0, at: now - when.at * 1000 };
+      if (when.close != null) a = { ...ap, open: false, from: 1, at: now - when.close * 1000 };
+      const st = apertureState(now, a), look = apertureLook(st.open, 0);
+      const un = unsteady(st, now, seed, cfg.instability);
+      look.scale *= un.scale;
+      const clk = stormClock(now, d.spinSpeed, seed, CYCLE_S), core = coreClock(now, d.pulse);
+      set("uPhase", clk.phase); set("uCycle", clk.cycle); set("uOffsets", clk.offsets);
+      set("uWave", [core.pulse, core.ripple, d.ripples / 100, Number(q.get("thick") ?? 70) / 100]);
+      set("uAperture", [look.scale, look.alpha, st.flash, st.wind]);
+      set("uVortex", vortexUniform(cfg, un.eye));
+      set("uJet", jetUniform(cfg, un.jet, now, un.bearing)); set("uChaos", [cfg.instability, un.flicker]);
+      const arcs = arcsAt(now, seed, d.arcs / 100, { rift: d.form === "rift", aspect: asp });
+      gl.uniform4fv(gl.getUniformLocation(prog, "uArcs"), arcs.flatMap(x => [x.x, x.y, x.angle, x.k]));
+      gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    });
+  } catch (err) { errors.push(`${id}: ${err.message}`); }
+}
+const frame = () => { for (const r of runs) r(); if (!frozen) requestAnimationFrame(frame); };
+frame();
+log.textContent = errors.length ? errors.join("\n") : `OK: ${runs.length} drawn`;
+</script></body></html>

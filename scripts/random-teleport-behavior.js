@@ -262,7 +262,7 @@ export async function runRandomTeleport({
   const viewOptions = { level: destinationLevel, controlledTokens: [landed.id], transition };
   if (game.user.isGM) {
     if (token.parent !== destination.parent) {
-      destination.parent.pullUsers(_usersToPull(token, user, game.user), viewOptions);
+      destination.parent.pullUsers(usersToPull(token, user, game.user), viewOptions);
     } else if (!user.isSelf && !token.hidden && token.parent.id === user.viewedScene
       && originLevel === user.viewedLevel) {
       destination.parent.pullUsers([user], viewOptions);
@@ -319,13 +319,13 @@ function _shouldTeleport(token, destinations, user, gmOnly = false) {
   const canTeleport = user.isGM
     || destinations.every(d => token.parent === d.parent)
     || (user.can("TOKEN_CREATE") && user.can("TOKEN_DELETE")
-      && (!getActiveGM() || !_usersToPull(token, user, user).length));
+      && (!getActiveGM() || !usersToPull(token, user, user).length));
   if (canTeleport) return user.isSelf;
   return isActiveGM() && game.user.can("TOKEN_CREATE") && game.user.can("TOKEN_DELETE");
 }
 
 /** Core's #getUsersToPull: who follows the token to its destination scene. */
-function _usersToPull(token, user, designatedUser) {
+export function usersToPull(token, user, designatedUser) {
   if (token.hidden) return [];
   const scene = token.parent;
   const toPull = [];

@@ -26,6 +26,7 @@ import { SPAWN_PATTERNS } from "./spawn-patterns.js";
 import { getWildcardImage, buildSpawnTokenData, protoHalfSize, captureAppearance, usesAppearances } from "./token-spawn-utils.js";
 import { centreToTopLeft, pickSpawnCentres } from "./spawn-picker.js";
 import { buildLocationOptions, parseLocation } from "./spawn-regions.js";
+import { mountHeldPanel } from "./anomaly-transit.js";
 import { registerSpawnTab, openSpawnWindow, getSpawnPref, setSpawnPref } from "./spawn-window.js";
 import {
   addBufferGroup,
@@ -978,6 +979,9 @@ registerSpawnTab({
   wire: (panel, api) => {
     const transporterEffects = _effects();
 
+    // Whoever is held inside a Spatial Anomaly, shown only when someone is.
+    const mountHeld = () => mountHeldPanel(panel, { read: () => _readTpControls(panel), api });
+
     // Rebuilds the buffer column and the rail keys — the queue, the emitter
     // type and the spacing the GM has already set are left alone.
     const refresh = async () => {
@@ -986,6 +990,7 @@ registerSpawnTab({
       if (colRight) {
         colRight.innerHTML = _buildBufferColumn(_tpGroups);
         _wireBufferButtons(colRight, transporterEffects, refresh, panel, api);
+        mountHeld();
       }
       api.refreshActions();
     };
@@ -993,6 +998,7 @@ registerSpawnTab({
 
     wireQueue(panel, _tpQueue);
     _wireBufferButtons(panel, transporterEffects, refresh, panel, api);
+    mountHeld();
     // Persisted only on a real choice, never on a refresh: moving to a scene
     // without those pads should not erase the pads you normally use.
     panel.querySelector("#sta2e-tp-location")?.addEventListener("change", ev => {

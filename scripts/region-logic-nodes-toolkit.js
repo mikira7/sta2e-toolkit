@@ -23,6 +23,7 @@ import { COMBAT_CONDITIONS, hasCondition, addCondition, removeCondition } from "
 const MODULE = "sta2e-toolkit";
 const SOCKET = `module.${MODULE}`;
 const VIEWSCREEN_TYPE = `${MODULE}.warpViewscreen`;
+const ANOMALY_TYPE = `${MODULE}.spatialAnomaly`;
 
 const _norm = s => String(s ?? "").trim().toLowerCase();
 const _names = text => String(text ?? "").split(",").map(_norm).filter(Boolean);
@@ -257,18 +258,20 @@ registerRegionLogicNode({
 
 // ── Viewscreens ──────────────────────────────────────────────────────────────
 
-function _viewscreenChoices() {
-  const out = { "": "Pick a viewscreen" };
+/** Every behavior of a type, on any scene, as a select's choices; `blank` labels the empty one. */
+function _behaviorChoices(type, blank) {
+  const out = { "": blank };
   for (const scene of game.scenes ?? []) {
     for (const region of scene.regions ?? []) {
       for (const behavior of region.behaviors ?? []) {
-        if (behavior.type !== VIEWSCREEN_TYPE) continue;
+        if (behavior.type !== type) continue;
         out[behavior.uuid] = `${scene.navName || scene.name} · ${region.name}${behavior.name ? ` · ${behavior.name}` : ""}`;
       }
     }
   }
   return out;
 }
+const _viewscreenChoices = () => _behaviorChoices(VIEWSCREEN_TYPE, "Pick a viewscreen");
 
 registerRegionLogicNode({
   type: "viewscreen", label: "Viewscreen", category: "action", icon: "fa-solid fa-tv",
@@ -283,6 +286,40 @@ registerRegionLogicNode({
     const { enterWarp, exitWarp, isAtWarp } = await import("./warp-viewscreen-behavior.js");
     const go = input === "toggle" ? !isAtWarp(behavior) : input === "enter";
     if (go !== isAtWarp(behavior)) await (go ? enterWarp(behavior) : exitWarp(behavior));
+    return "out";
+  },
+});
+
+// ── Spatial anomalies ────────────────────────────────────────────────────────
+
+const _anomalyChoices = () => _behaviorChoices(ANOMALY_TYPE, "The one on this Region");
+
+registerRegionLogicNode({
+  type: "anomaly", label: "Spatial Anomaly", category: "action", icon: "fa-solid fa-bullseye",
+  inputs: ["open", "close", "toggle", "check"],
+  outputs: ["out", "yes", "no"],
+  defaults: { target: "", waitDone: false },
+  fields: [
+    { key: "target", label: "Anomaly", type: "select", choices: _anomalyChoices,
+      hint: "Any wormhole, rift or other Spatial Anomaly behavior, on any scene. The check input asks whether it "
+        + "is open, and leaves by yes or no." },
+    { key: "waitDone", label: "Wait until it has finished opening or closing", type: "boolean" },
+  ],
+  summary: c => (c.target ? _anomalyChoices()[c.target] ?? "Missing anomaly" : "The one on this Region"),
+  async run({ ctx, config, input }) {
+    const behavior = config.target
+      ? await fromUuid(config.target).catch(() => null)
+      : [...(ctx.behavior?.parent?.behaviors ?? [])].find(b => b.type === ANOMALY_TYPE && !b.disabled);
+    const found = behavior?.type === ANOMALY_TYPE;
+    const { setAnomalyOpen, isAnomalyOpen } = await import("./spatial-anomaly-behavior.js");
+    if (input === "check") return found && !behavior.disabled && isAnomalyOpen(behavior) ? "yes" : "no";
+    if (!found) return "out";
+    const was = isAnomalyOpen(behavior);
+    const want = input === "toggle" ? !was : input === "open";
+    await setAnomalyOpen(behavior, want);
+    if (config.waitDone && want !== was) {
+      await _sleep((Number(want ? behavior.system.openTime : behavior.system.closeTime) || 0) * 1000);
+    }
     return "out";
   },
 });

@@ -27,7 +27,8 @@
       "doorLightControl": {},
       "regionLogic": {},
       "waterSurface": {},
-      "stormVortex": {}
+      "stormVortex": {},
+      "spatialAnomaly": {}
     }
   },
   "styles": [

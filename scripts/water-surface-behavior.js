@@ -53,11 +53,11 @@ export class WaterSurfaceBehaviorType extends foundry.data.regionBehaviors.Regio
       shallowColor: new f.ColorField({ required: true, nullable: false, initial: D.shallowColor, label: "Shallow Colour",
         hint: "The colour near the shore. For lava and other glowing liquids this is also the glow." }),
       foamColor: new f.ColorField({ required: true, nullable: false, initial: D.foamColor, label: "Foam Colour" }),
-      opacity: num("opacity", "Opacity (%)", "How much of the map art shows through. Shallows are always a little clearer.", 5),
+      opacity: num("opacity", "Opacity (%)", "How much of the map art shows through. Shallows are always a little clearer.", 1),
 
-      waveScale: num("waveScale", "Wave Size (squares)", "How big the wave pattern is, in grid squares.", 0.25),
+      waveScale: num("waveScale", "Wave Size (squares)", "How big the wave pattern is, in grid squares.", 0.05),
       waveSpeed: num("waveSpeed", "Wave Speed (%)", "How fast the surface churns.", 5),
-      waveHeight: num("waveHeight", "Wave Height (%)", "How strongly the waves catch the light.", 5),
+      waveHeight: num("waveHeight", "Wave Height (%)", "How strongly the waves catch the light.", 1),
 
       flowMode: new f.StringField({
         required: true, blank: false, initial: D.flowMode, choices: { ...WATER_FLOW_MODES },
@@ -69,7 +69,7 @@ export class WaterSurfaceBehaviorType extends foundry.data.regionBehaviors.Regio
       flowAngle: num("flowAngle", "Current Bearing (°)", "0 runs up the map, 90 to the right, 180 down. Use Set Flow Direction to click it.", 1),
       flowSpeed: num("flowSpeed", "Current Speed (%)", "", 5),
 
-      foamWidth: num("foamWidth", "Foam Width (squares)", "How far the surf reaches out from the shore. 0 for no foam.", 0.1),
+      foamWidth: num("foamWidth", "Foam Width (squares)", "How far the surf reaches out from the shore. 0 for no foam.", 0.01),
       foamIntensity: num("foamIntensity", "Foam Strength (%)", "", 5),
       depthReach: num("depthReach", "Shelf Width (squares)", "How far out from the shore the water reaches its deep colour.", 0.5),
       openEdges: new f.BooleanField({

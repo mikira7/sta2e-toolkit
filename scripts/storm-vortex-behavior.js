@@ -211,9 +211,9 @@ function _wirePresetSelect(root) {
 }
 
 /** One canvas click. Resolves to {x, y} or null. */
-export async function pickStormCentre() {
+export async function pickStormCentre(title = "STORM EYE", hint = "Click where the eye should sit") {
   if (!canvas?.ready) return null;
-  const overlay = showOverlay("STORM EYE", "Click where the eye should sit · [RMB/Esc] abort");
+  const overlay = showOverlay(title, `${hint} · [RMB/Esc] abort`);
   setCrosshairCursor(true);
   try {
     const p = await awaitCanvasClick({

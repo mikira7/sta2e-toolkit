@@ -24,6 +24,7 @@ import { sendWaterSet as _sendWaterSet } from "./water-surface-behavior.js";
 import {
   strikeStormLightning as _strikeStormLightning, collapseStorm as _collapseStorm, restoreStorm as _restoreStorm,
 } from "./storm-vortex-behavior.js";
+import { setAnomalyOpen as _setAnomalyOpen, isAnomalyOpen as _isAnomalyOpen } from "./spatial-anomaly-behavior.js";
 import {
   fireRegionLogic as _fireRegionLogic, setRegionLogicGraph as _setRegionLogicGraph,
   resetRegionLogic as _resetRegionLogic, convertToRegionLogic as _convertToRegionLogic,
@@ -168,6 +169,30 @@ export class ToolkitAPI {
     const { openStormPanel } = await import("./storm-panel.js");
     return openStormPanel(behaviorOrUuid);
   }
+
+  /**
+   * GM only. Open or close a Spatial Anomaly (wormhole, rift) for every client:
+   * true, false or "toggle". Takes the behavior or its UUID.
+   */
+  setAnomalyOpen(behaviorOrUuid, open = "toggle") { return _setAnomalyOpen(behaviorOrUuid, open); }
+
+  /** Is a Spatial Anomaly open (or opening) now? Takes the behavior or its UUID. */
+  isAnomalyOpen(behaviorOrUuid) {
+    return _isAnomalyOpen(typeof behaviorOrUuid === "string" ? fromUuidSync(behaviorOrUuid) : behaviorOrUuid);
+  }
+
+  /**
+   * GM only. Fly tokens into a Spatial Anomaly and out of another:
+   * sendThroughAnomaly(behavior, canvas.tokens.controlled, { destination: regionOrUuid }).
+   * With no destination they are held until brought out.
+   */
+  async sendThroughAnomaly(behaviorOrUuid, tokens, options) {
+    return (await import("./anomaly-transit.js")).sendThroughAnomaly(behaviorOrUuid, tokens, options);
+  }
+
+  /** GM only. The floating panel with an Open / Close key per anomaly on the scene. */
+  async openAnomalyPanel() { return (await import("./anomaly-panel.js")).openAnomalyPanel(); }
+  async toggleAnomalyPanel() { return (await import("./anomaly-panel.js")).toggleAnomalyPanel(); }
 
   /** GM only. The same reset for a Once Per Token Door & Light Control behavior. */
   resetDoorLightUses(behaviorOrUuid, tokenOrUuid = null) { return _resetDoorLightUses(behaviorOrUuid, tokenOrUuid); }

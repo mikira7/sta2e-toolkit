@@ -322,6 +322,15 @@ export class ToolkitWidget {
         () => game.sta2eToolkit?.openQSpawner?.(),
       ));
 
+      // Spatial Anomalies panel — GM only; a second click closes it
+      btnContainer.appendChild(mkBtn(
+        "fas fa-bullseye",
+        game.i18n.localize("STA2E.Widget.Button.SpatialAnomalies.Label"),
+        game.i18n.localize("STA2E.Widget.Button.SpatialAnomalies.Hint"),
+        LC.primary,
+        () => game.sta2eToolkit?.toggleAnomalyPanel?.(),
+      ));
+
       // Warp Viewscreen button — GM only
       btnContainer.appendChild(mkBtn(
         "fas fa-meteor",

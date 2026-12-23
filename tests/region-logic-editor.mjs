@@ -37,6 +37,7 @@ const reg = new Map(Object.entries({
   teleport: { inputs: ['in'], outputs: ['out'] },
   chat: { inputs: ['in'], outputs: ['out'] },
   sound: { inputs: ['in'], outputs: ['out'] },
+  anomaly: { inputs: ['open', 'close', 'toggle', 'check'], outputs: ['out', 'yes', 'no'] },
 }));
 
 const frozen = g => JSON.stringify(g);

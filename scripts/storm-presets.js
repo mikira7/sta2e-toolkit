@@ -81,7 +81,7 @@ export const STORM_PRESETS = Object.freeze({
   typhoon: P("Typhoon (night)", {
     cloudColor: "#9aa6b8", shadowColor: "#151c28", eyeColor: "#c9d6ea",
     plasmaColor: "#8fbfff", lightningColor: "#dfe8ff",
-    opacity: 92, coverage: 82, cloudScale: 2.2, stormSize: 110, edgeSoftness: 2,
+    opacity: 90, coverage: 80, cloudScale: 2.25, stormSize: 110, edgeSoftness: 2,
     spinSpeed: 85, spinDirection: "ccw", shear: 70, inflow: 80,
     arms: 5, twist: 65, armStrength: 55, eyeSize: 9, eyewall: 45,
     turbulence: 60, plasma: 0, plasmaPulse: 100,
@@ -109,7 +109,7 @@ export const STORM_PRESETS = Object.freeze({
     spinSpeed: 120, spinDirection: "cw", shear: 55, inflow: 70,
     arms: 5, twist: 40, armStrength: 50, eyeSize: 14, eyewall: 60,
     turbulence: 85, plasma: 45, plasmaPulse: 220,
-    lightning: 45, boltSize: 28, flashGlow: 75,
+    lightning: 45, boltSize: 30, flashGlow: 75,
     volume: 50, groundShadow: 25, cloudHeight: 1, lightAngle: 45,
     coreColor: "#ffffff", coreGlow: 0, coreSize: 6, coreFlare: 0,
     corePulse: 60, gravity: 0, gravityWaves: 0,
@@ -129,7 +129,7 @@ export const STORM_PRESETS = Object.freeze({
   firestorm: P("Firestorm", {
     cloudColor: "#4a2c22", shadowColor: "#0e0806", eyeColor: "#ffcf5a",
     plasmaColor: "#ff4a10", lightningColor: "#ffd2a0",
-    opacity: 90, coverage: 80, cloudScale: 2.2, stormSize: 100, edgeSoftness: 2,
+    opacity: 90, coverage: 80, cloudScale: 2.25, stormSize: 100, edgeSoftness: 2,
     spinSpeed: 110, spinDirection: "cw", shear: 60, inflow: 100,
     arms: 3, twist: 60, armStrength: 50, eyeSize: 8, eyewall: 90,
     turbulence: 75, plasma: 70, plasmaPulse: 120,
@@ -141,7 +141,7 @@ export const STORM_PRESETS = Object.freeze({
   singularity: P("Subspace Singularity", {
     cloudColor: "#6f74ff", shadowColor: "#0b0826", eyeColor: "#c8d4ff",
     plasmaColor: "#7fe6ff", lightningColor: "#e6f4ff",
-    opacity: 88, coverage: 70, cloudScale: 2.2, stormSize: 100, edgeSoftness: 2.5,
+    opacity: 90, coverage: 70, cloudScale: 2.25, stormSize: 100, edgeSoftness: 2.5,
     spinSpeed: 100, spinDirection: "ccw", shear: 85, inflow: 160,
     arms: 4, twist: 80, armStrength: 60, eyeSize: 6, eyewall: 80,
     turbulence: 55, plasma: 35, plasmaPulse: 160,

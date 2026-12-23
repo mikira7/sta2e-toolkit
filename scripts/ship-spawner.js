@@ -57,6 +57,7 @@ import {
   regionCentre,
   regionCentresForSlots,
 } from "./spawn-regions.js";
+import { bringThrough, mountHeldPanel } from "./anomaly-transit.js";
 import { registerSpawnTab, openSpawnWindow } from "./spawn-window.js";
 
 const MODULE   = "sta2e-toolkit";
@@ -260,6 +261,25 @@ function resolveRegionCentres(regionId, slots) {
   return { centres, anchor: regionCentre(region) };
 }
 
+/** The fleet flies out of a Spatial Anomaly: no click, no heading, no warp flash. */
+async function spawnFromAnomaly(slots, regionId) {
+  const datas = [];
+  for (const slot of slots) {
+    const data = await buildSpawnTokenData(slot.actor, { name: slot.displayName, x: 0, y: 0 });
+    applySpawnPresets(data, slot);
+    datas.push(data);
+  }
+  const docs = await bringThrough(regionId, datas);
+  for (let i = 0; i < docs.length; i++) {
+    const doc = docs[i];
+    if (slots[i].cloak) {
+      await applyCloakEngage(doc.actor, doc.object ?? { document: doc, name: doc.name }, { announce: false, instant: true });
+    }
+  }
+  if (docs.length) ui.notifications.info(`${docs.length} ship(s) came through.`);
+  return docs.length > 0;
+}
+
 /** Run the full placement flow. Returns true when ships were actually spawned. */
 async function runSpawn({ pattern, spacing, snap, delay, warpStyle, location }) {
   const slots = expandQueue();
@@ -271,6 +291,8 @@ async function runSpawn({ pattern, spacing, snap, delay, warpStyle, location }) 
     ui.notifications.error(`${slots.length} contacts queued — sensors can only resolve ${MAX_SHIPS} at once.`);
     return false;
   }
+
+  if (parseLocation(location).kind === "anomaly") return spawnFromAnomaly(slots, parseLocation(location).id);
 
   const target = Array.from(game.user.targets)[0] ?? null;
   const targetPoint = target ? (target.center ?? { x: target.x, y: target.y }) : null;
@@ -417,7 +439,9 @@ function refreshStatus(root) {
     pads:   "Arriving one ship per spawn marker, in marker-name order. ",
     region: "Arriving inside the selected Region, one ship per grid space. ",
   }[site.kind] ?? "";
-  status.textContent = `${where}${facing}`;
+  status.textContent = site.kind === "anomaly"
+    ? "Flying out of the anomaly, which opens for them if it is closed."
+    : `${where}${facing}`;
 }
 
 /**
@@ -428,8 +452,9 @@ function refreshStatus(root) {
  * reads only `actor` / `isLinked` / `quantity` / `name`, all of which the
  * shared entry shape carries, so the swap is invisible to the spawn path.
  */
-function wirePanel(root) {
+function wirePanel(root, api) {
   wireQueue(root, _queue);
+  mountHeldPanel(root, { read: () => readForm(root), api, always: true });
   root.querySelector("#sp-location")?.addEventListener("change", () => refreshStatus(root));
 
   renderQueue(root, _queue);
@@ -515,7 +540,7 @@ registerSpawnTab({
   label: "Ships",
   icon:  "fas fa-rocket",
   buildHTML:    () => buildContent(getPrefs()),
-  wire:         panel => wirePanel(panel),
+  wire:         (panel, api) => wirePanel(panel, api),
   onActivate:   panel => refreshPanel(panel),
   buildActions: (panel, api) => buildActions(panel, api),
 });

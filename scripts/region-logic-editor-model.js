@@ -307,6 +307,19 @@ export const TEMPLATES = [
     build: () => graphFromRandomTeleport({}),
   },
   {
+    id: "wormhole", label: "Travel through a wormhole",
+    hint: "A ship flying in is sent to a destination Region, but only while the Spatial Anomaly on this "
+      + "same Region is open. Pick the far mouth's Region in Random Teleport.",
+    build: () => ({
+      nodes: [
+        node("enter", "tokenEnter", C[0], 0),
+        node("open", "anomaly", C[1], 0),
+        node("teleport", "teleport", C[2], 0),
+      ],
+      wires: [wire("enter", "open", "out", "check"), wire("open", "teleport", "yes")],
+    }),
+  },
+  {
     id: "doorTeleport", label: "Unlock to teleport",
     hint: "Unlocking a door sends every token inside this Region, one after another, to a destination.",
     build: () => ({

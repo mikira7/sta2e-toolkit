@@ -1704,6 +1704,13 @@ export function registerSettings() {
     scope: "world", config: false, type: Array, default: [],
   });
 
+  // Tokens held inside a Spatial Anomaly, whole token data and all
+  // (anomaly-transit.js). Never shared with the other two buffers.
+  game.settings.register("sta2e-toolkit", "anomalyHold", {
+    scope: "world", config: false, type: Array, default: [],
+    onChange: () => Hooks.callAll("sta2eAnomalyHoldChanged"),
+  });
+
   game.settings.register("sta2e-toolkit", "qFlashScale", {
     name: "Q Flash Size",
     hint: "Percent size of the Q flash relative to the token it plays on. 100 matches the standard warp flash.",
@@ -1929,6 +1936,21 @@ export function registerSettings() {
     name: "Storm Vortex — Shockwave Shake (this device)",
     hint: "Shake the view as a storm's detonation shockwave passes. Off for anyone who finds screen shake uncomfortable.",
     scope: "client", config: true, type: Boolean, default: true,
+  });
+
+  game.settings.register("sta2e-toolkit", "anomalyQuality", {
+    name: "Spatial Anomaly — Quality (this device)",
+    hint: "How wormholes, rifts and other Spatial Anomaly Regions are drawn on this device. Low uses less "
+        + "cloud detail; Off draws none at all. Affects only your own view.",
+    scope: "client", config: true, type: String, default: "high",
+    choices: {
+      high: "High — full cloud detail",
+      low:  "Low — less cloud detail",
+      off:  "Off — none drawn",
+    },
+    onChange: () => {
+      import("./spatial-anomaly-behavior.js").then(m => m.resyncAnomalies()).catch(() => { /* canvas not up */ });
+    },
   });
 
   // Client scope for the same reason as the Scene Warp quality: it is a look,

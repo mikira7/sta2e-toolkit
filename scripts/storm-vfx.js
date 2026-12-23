@@ -16,7 +16,7 @@
  *  - **The Region's shape is a mask texture**, its polygons filled even-odd
  *    (holes are polygons) onto a canvas and blurred by Edge Softness; the shader
  *    remaps it so the feather lies inside the Region. Rebuilt only when the
- *    shape or the softness changes (`_maskKey`).
+ *    shape or the softness changes (`regionMaskKey`).
  *  - **Bolts are Graphics, drawn once per strike** (two strokes, wide-soft then
  *    thin-bright, additive) and faded by their container's alpha — never
  *    re-traced per frame. Only a bolt whose strike point is inside the Region is
@@ -161,7 +161,8 @@ export function shockReach(geo) {
   return far * 1.05;
 }
 
-function _maskKey(region, cfg) {
+/** What the mask encodes. Shared with anomaly-vfx.js; `cfg` needs only `edge`. */
+export function regionMaskKey(region, cfg) {
   const b = regionBounds(region);
   const polys = regionPolygons(region);
   let n = 0;
@@ -170,7 +171,7 @@ function _maskKey(region, cfg) {
 }
 
 /** Region polygons, even-odd, feathered by Edge Softness, onto a padded canvas. */
-function _buildMask(region, cfg) {
+export function buildRegionMask(region, cfg) {
   const b = regionBounds(region);
   const polys = regionPolygons(region);
   if (!b || !polys.length) return null;
@@ -240,8 +241,8 @@ function _destroyMesh(inst) {
 function _build(inst) {
   const cfg = readStormConfig(inst.behavior);
   _destroyMesh(inst);
-  inst.maskKey = _maskKey(inst.region, cfg);
-  const mask = _buildMask(inst.region, cfg);
+  inst.maskKey = regionMaskKey(inst.region, cfg);
+  const mask = buildRegionMask(inst.region, cfg);
   if (!mask) return;
   inst.mask = mask;
   const mesh = createStormMesh();
@@ -815,7 +816,7 @@ export function refreshStorm(behavior) {
   if (!inst || inst.finished) return;
   inst.behavior = behavior;
   const cfg = readStormConfig(behavior);
-  if (_maskKey(inst.region, cfg) !== inst.maskKey) { rebuildStorm(behavior.uuid); return; }
+  if (regionMaskKey(inst.region, cfg) !== inst.maskKey) { rebuildStorm(behavior.uuid); return; }
   _applyUniforms(inst, cfg);
 }
 

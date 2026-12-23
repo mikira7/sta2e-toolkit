@@ -171,8 +171,9 @@ const _escAttr = s => String(s ?? "").replace(/[&<>"']/g, c =>
  * `<option>` markup for the Spawn Location control, shared by both tabs of the
  * spawn window so the two pickers cannot drift apart.
  *
- * Three kinds of value: `canvas`, `pads:<groupKey>` (one token per marker) and
- * `region:<id>` (fill a region's grid spaces). Pad markers are left out of the
+ * Four kinds of value: `canvas`, `pads:<groupKey>` (one token per marker),
+ * `anomaly:<region id>` (out of its Spatial Anomaly) and `region:<id>` (fill a
+ * region's grid spaces). Pad markers are left out of the
  * fill list — they are one cell each, so filling one is never what was meant.
  */
 export function buildLocationOptions(selected) {
@@ -187,6 +188,11 @@ export function buildLocationOptions(selected) {
   for (const g of groups) {
     opts.push(opt(`pads:${g.key}`, `${g.label} — ${g.count} marker${g.count === 1 ? "" : "s"}`));
   }
+  for (const r of listSceneRegions()) {
+    // By type id, not an import: the behavior's module imports this one.
+    const b = [...(getSceneRegion(r.id)?.behaviors ?? [])].find(x => x.type === `${FLAG_SCOPE}.spatialAnomaly` && !x.disabled);
+    if (b) opts.push(opt(`anomaly:${r.id}`, `Out of Anomaly — ${b.name || r.name}`));
+  }
   for (const r of regions) {
     opts.push(opt(`region:${r.id}`, `Fill Region — ${r.name}`));
   }
@@ -200,6 +206,7 @@ export function buildLocationOptions(selected) {
 export function parseLocation(location) {
   const value = String(location ?? "canvas");
   if (value.startsWith("pads:"))   return { kind: "pads",   key: value.slice(5) };
+  if (value.startsWith("anomaly:")) return { kind: "anomaly", id: value.slice(8) };
   if (value.startsWith("region:")) return { kind: "region", id:  value.slice(7) };
   return { kind: "canvas" };
 }

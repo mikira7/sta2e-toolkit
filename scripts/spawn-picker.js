@@ -427,6 +427,13 @@ export async function pickSpawnCentres(items, {
     return centres;
   }
 
+  if (site.kind === "anomaly") {
+    // Loaded on use: anomaly-transit.js imports this module.
+    const centres = (await import("./anomaly-transit.js")).anomalyCentres(site.id, items);
+    if (!centres) ui.notifications.warn("That anomaly is not on this scene any more — pick a spawn location again.");
+    return centres;
+  }
+
   if (site.kind === "region") {
     const region = getSceneRegion(site.id);
     if (!region) {
